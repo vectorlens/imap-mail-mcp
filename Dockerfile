@@ -1,7 +1,7 @@
 # The connector as one image: GitHub Actions builds it from main and publishes it to GHCR; a mail server runs it
 # with Podman (deploy/install.sh). The sandbox builds the same file.
 # Base images pinned by digest (the tag alone can be moved); Dependabot proposes updates.
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
 COPY --from=uv /uv /usr/local/bin/uv
