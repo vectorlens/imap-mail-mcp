@@ -1,0 +1,23 @@
+IMAP Mail MCP Commercial License
+
+Copyright (c) 2026 VECTORLENS sp. z o.o.
+
+This license covers everything in the directory src/imap_mail_mcp/ee/ of this repository ("the Team Edition").
+The rest of the repository is licensed under the GNU Affero General Public License v3.0 (LICENSE in the
+repository root).
+
+1. You may use the Team Edition with real mailboxes only with a valid license key issued by VECTORLENS
+   sp. z o.o., within the terms under which that key was issued and until it expires.
+
+2. Without a license key you may copy, modify and run the Team Edition only to develop and test it, not with
+   real mailboxes.
+
+3. You may not distribute, sublicense or sell the Team Edition or modified versions of it, except as part of an
+   unmodified copy of this repository, and you may not remove, disable or work around the license key check.
+
+4. Modified versions of the Team Edition remain under this license.
+
+5. The Team Edition is provided "as is", without warranty of any kind. To the extent the law allows,
+   VECTORLENS sp. z o.o. is not liable for any damage arising from its use, unless agreed otherwise in writing.
+
+License keys: https://vectorlens.ai

@@ -1,0 +1,66 @@
+# IMAP Mail MCP on a droplet: the connector on 127.0.0.1:8765 and Caddy in front of it with HTTPS.
+# Run by setup.sh and update.sh with --env-file /etc/imap-mail-mcp/stack.env; edit settings there and in
+# /etc/imap-mail-mcp/env, then run imap-mail-mcp-setup again.
+name: imap-mail-mcp
+
+services:
+  connector:
+    image: ${CONNECTOR_IMAGE:?}:${CONNECTOR_VERSION:?}
+    container_name: imap-mail-mcp
+    pull_policy: missing
+    # Host network on loopback only (HOST=127.0.0.1 in the env file): reachable from Caddy, not from outside, and
+    # free to reach any mail provider.
+    network_mode: host
+    env_file: /etc/imap-mail-mcp/env
+    # The log goes to a file on the host that survives container re-creation; logrotate rotates it daily.
+    entrypoint: ["/bin/sh", "-c", "exec imap-mail-mcp serve >>/var/log/imap-mail-mcp/connector.log 2>&1"]
+    init: true
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /var/lib/imap-mail-mcp:/var/lib/imap-mail-mcp
+      - /var/log/imap-mail-mcp/connector.log:/var/log/imap-mail-mcp/connector.log
+    restart: unless-stopped
+    stop_grace_period: 20s
+    # Sized by setup.sh from the droplet's memory; no swap, so a runaway process is killed and restarted.
+    mem_limit: ${CONNECTOR_MEMORY:?}
+    memswap_limit: ${CONNECTOR_MEMORY:?}
+    cpus: ${CONNECTOR_CPUS:?}
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 30s
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    container_name: imap-mail-mcp-caddy
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    volumes:
+      - /etc/imap-mail-mcp/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /var/lib/imap-mail-mcp-caddy/data:/data
+      - /var/lib/imap-mail-mcp-caddy/config:/config
+      - /var/log/imap-mail-mcp:/var/log/imap-mail-mcp
+    restart: unless-stopped
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

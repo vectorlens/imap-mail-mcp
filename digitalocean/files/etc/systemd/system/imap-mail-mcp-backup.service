@@ -1,0 +1,10 @@
+[Unit]
+Description=IMAP Mail MCP: back up the connector's SQLite database
+ConditionPathExists=/var/lib/imap-mail-mcp/state.sqlite3
+
+[Service]
+Type=oneshot
+ExecStart=/opt/imap-mail-mcp/backup.sh
+TimeoutStartSec=10min
+Nice=10
+IOSchedulingClass=idle

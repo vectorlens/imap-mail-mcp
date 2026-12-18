@@ -1,0 +1,13 @@
+# Connector and Caddy logs: a file per day, kept 14 days. The services keep their files open (the connector's is
+# bind-mounted into its container), so the file is copied and truncated in place.
+/var/log/imap-mail-mcp/*.log {
+    daily
+    rotate 14
+    dateext
+    dateyesterday
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

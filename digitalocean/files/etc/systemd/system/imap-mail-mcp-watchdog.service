@@ -1,0 +1,8 @@
+[Unit]
+Description=IMAP Mail MCP: restart containers that report unhealthy
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/imap-mail-mcp/watchdog.sh
+TimeoutStartSec=5min

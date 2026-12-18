@@ -1,0 +1,11 @@
+[Unit]
+Description=Plesk stand-in: userdb and password files
+Before=dovecot.service postfix.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/prepare.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

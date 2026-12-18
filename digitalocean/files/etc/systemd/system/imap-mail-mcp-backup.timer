@@ -1,0 +1,10 @@
+[Unit]
+Description=IMAP Mail MCP: daily database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

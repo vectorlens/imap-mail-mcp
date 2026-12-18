@@ -1,0 +1,24 @@
+# Weekly PRs that move the pinned actions and base images to newer releases; CI tests each one before it can be merged.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+  # Caddy in the DigitalOcean image (pinned by tag and digest).
+  - package-ecosystem: docker-compose
+    directory: /digitalocean/files/opt/imap-mail-mcp
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

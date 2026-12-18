@@ -1,0 +1,26 @@
+#!/bin/bash
+# Shown at every SSH login: the state of IMAP Mail MCP and where things are.
+# shellcheck source=../../opt/imap-mail-mcp/lib.sh
+. /opt/imap-mail-mcp/lib.sh
+
+echo "********************************************************************************"
+echo
+echo "IMAP Mail MCP: your own mail connector for Claude and ChatGPT."
+echo
+if [ -f /etc/imap-mail-mcp/configured ]; then
+  url=$(public_url)
+  state=$(docker inspect --format '{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null || echo "not running")
+  echo "  MCP server URL:   $url/mcp"
+  echo "  Connector:        $state, version $(get_kv "$STACK_FILE" CONNECTOR_VERSION)"
+  echo "  Add to Claude:    https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=$(urlencode "$CONNECTOR_NAME")&connectorUrl=$(urlencode "$url/mcp")"
+  echo
+  echo "  imap-mail-mcp-setup         change the address, mail domains or time zone"
+  echo "  imap-mail-mcp-update        move to the latest version"
+  echo "  imap-mail-mcp connections   who is connected; revoke <account> closes them"
+  echo "  Logs: $LOG_DIR   Backups: /var/backups/imap-mail-mcp"
+else
+  echo "  Not set up yet: the setup starts after this message (or run imap-mail-mcp-setup)."
+fi
+echo
+echo "The firewall (ufw) allows only ports 22, 80 and 443. Help: https://vectorlens.ai"
+echo "********************************************************************************"

@@ -1,0 +1,36 @@
+.imm { max-width: 860px; }
+.imm-lead { font-size: 15px; margin: 0 0 20px; }
+.imm-alert { padding: 12px 16px; border-radius: 4px; margin: 0 0 16px; }
+.imm-error { background: #fdecea; border: 1px solid #f5c2bd; }
+.imm-warning { background: #fff6e0; border: 1px solid #f2dc9b; }
+.imm-steps { list-style: none; padding: 0; margin: 0; }
+.imm-step { border: 1px solid #d9dde3; border-radius: 6px; margin: 0 0 12px; background: #fff; }
+.imm-step > details > summary { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; list-style: none; }
+.imm-step > details > summary::-webkit-details-marker { display: none; }
+.imm-number { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 600; border: 2px solid #9aa4b2; color: #4a5462; flex: none; }
+.imm-number.imm-current { border-color: #1f6feb; color: #1f6feb; }
+.imm-number.imm-done { border-color: #2e8540; background: #2e8540; color: #fff; }
+.imm-title { font-weight: 600; font-size: 15px; }
+.imm-summary { color: #4a5462; margin-left: auto; }
+.imm-step-later .imm-title { color: #6b7480; }
+.imm-body { padding: 0 16px 16px 56px; }
+.imm-form label { display: block; margin: 0 0 12px; }
+.imm-form input[type="text"], .imm-form input[type="email"], .imm-form select { display: block; width: 100%; max-width: 420px; margin-top: 4px; }
+.imm-hint { color: #4a5462; font-size: 13px; }
+.imm-primary { background: #1f6feb !important; border-color: #1f6feb !important; color: #fff !important; font-weight: 600; }
+.imm-copy { display: flex; gap: 8px; max-width: 640px; }
+.imm-copy input { flex: 1; }
+.imm-more { margin: 12px 0; }
+.imm-more > summary { cursor: pointer; color: #1f6feb; }
+.imm-more pre { white-space: pre-wrap; font-size: 12px; background: #f6f8fa; padding: 8px; }
+.imm-table { border-collapse: collapse; margin: 8px 0 12px; }
+.imm-table th, .imm-table td { text-align: left; padding: 6px 10px 6px 0; vertical-align: middle; }
+.imm-table input { width: 100%; min-width: 220px; }
+.imm-approvals { border: 1px solid #f2dc9b; background: #fffbef; border-radius: 6px; padding: 12px 16px; margin: 0 0 16px; }
+.imm-approvals h3 { margin: 0 0 6px; }
+.imm-inline { display: inline; margin-left: 12px; }
+.imm-questions { list-style: none; padding: 0; }
+.imm-questions li { margin: 0 0 8px; }
+.imm-check { font-weight: normal; }
+.imm-server { margin-top: 24px; }

@@ -1,0 +1,9 @@
+# Sandbox copy of the access file (test values).
+domain = "example.com"
+
+[groups]
+support = ["support", "shop", "office"]
+
+[access]
+"zoe.adams" = ["*"]
+"support" = ["@support"]

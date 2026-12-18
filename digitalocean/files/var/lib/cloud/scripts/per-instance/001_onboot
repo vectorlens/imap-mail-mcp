@@ -1,0 +1,13 @@
+#!/bin/bash
+# First boot of a droplet made from the image (cloud-init, once per instance): the setup asks its questions on the
+# first SSH login as root, unless user data has already run it with --non-interactive (user data runs after this).
+set -euo pipefail
+
+hook="/opt/imap-mail-mcp/setup.sh --first-login"
+if [ ! -f /etc/imap-mail-mcp/configured ] && ! grep -qF "$hook" /root/.bashrc 2>/dev/null; then
+  echo "$hook" >> /root/.bashrc
+fi
+
+# Let root log in again (scripts/18-force-ssh-logout.sh kept it out during the first boot).
+sed -e '/Match User root/d' -e '/.*ForceCommand.*droplet.*/d' -i /etc/ssh/sshd_config
+systemctl restart ssh

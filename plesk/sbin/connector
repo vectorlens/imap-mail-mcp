@@ -1,0 +1,682 @@
+#!/bin/bash
+# IMAP Mail MCP for Plesk: everything that needs root. The extension calls it with pm_ApiCli::callSbin("connector",
+# [command, args...]); Plesk runs it as root. Every command is idempotent and changes only what it added itself.
+#
+#   install                   program, system user, configuration, systemd unit (on install and upgrade)
+#   status                    the state of every step, as JSON, for the extension's page
+#   setup <site> <webspace>   Dovecot master user, the site with nginx and a certificate, fail2ban, start
+#   access <base64 toml>      a new access file, checked by the connector before it is used
+#   license <key>|-           the team edition's license key (- removes it)
+#   approve <account>         approve an account's waiting connections
+#   uninstall                 removes everything the extension added; mail is not touched
+#   dovecot | site <site> <webspace> | nginx <site> | start    setup's steps one by one, to repair or test one
+#
+# Nothing here reads mail. Paths:
+#   /opt/imap-mail-mcp        the program (releases/<version>, current -> the running one)
+#   /etc/imap-mail-mcp        env (secrets, root only), access.toml, the list of things created here
+#   /var/lib/imap-mail-mcp    connections, previews, audit log (the service's state)
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+
+ID=imap-mail-mcp
+PROGRAM=/opt/$ID
+CONF=/etc/$ID
+STATE=/var/lib/$ID
+ENV=$CONF/env
+CREATED=$CONF/created
+UNIT=/etc/systemd/system/$ID.service
+WRAPPER=/usr/sbin/$ID
+USERDB=/var/lib/plesk/mail/userdb/userdb.db
+DOVECOT_CONF=/etc/dovecot/conf.d/60-$ID.conf
+DOVECOT_PASSWD=/etc/dovecot/$ID-master.passwd
+NGINX_ZONE=/etc/nginx/conf.d/$ID.conf
+NGINX_DIR=/etc/nginx/$ID
+F2B_FILTER=/etc/fail2ban/filter.d/$ID.conf
+F2B_JAIL=/etc/fail2ban/jail.d/$ID.local
+PORT=8765
+HERE=$(dirname "$(readlink -f "$0")")
+# sbin/modules/<id>/ and plib/modules/<id>/ sit side by side under Plesk's admin directory.
+RESOURCES=$(readlink -f "$HERE/../../../plib/modules/$ID/resources")
+
+say() { echo "==> $*"; }
+fail() { echo "ERROR: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || fail "run as root (Plesk calls this script through pm_ApiCli::callSbin)"
+# A command that fails without its own message still tells the page which step stopped.
+trap 'echo "ERROR: the step stopped at line $LINENO: $BASH_COMMAND" >&2' ERR
+
+env_get() { [ -f "$ENV" ] || return 0; sed -n "s/^$1=//p" "$ENV" | tail -1; }
+
+# Values written to the env file: no quotes, spaces, $ or backticks, so the file is safe for systemd and for the
+# admin command, which reads it line by line without evaluating it.
+safe_value() { [[ $1 =~ ^[A-Za-z0-9._@:/+=,*-]*$ ]]; }
+
+env_set() {
+  local key=$1 value=$2
+  safe_value "$value" || fail "invalid value for $key"
+  local tmp
+  tmp=$(mktemp "$CONF/.env.XXXXXX")
+  grep -v "^$key=" "$ENV" > "$tmp" || true
+  printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  chmod 0600 "$tmp" && mv "$tmp" "$ENV"
+}
+
+created_add() { grep -qxF "$1" "$CREATED" 2>/dev/null || echo "$1" >> "$CREATED"; }
+created_has() { grep -qxF "$1" "$CREATED" 2>/dev/null; }
+
+random() { head -c 48 /dev/urandom | base64 | tr -d '/+=\n' | head -c "$1"; }
+
+healthy() {
+  local _
+  for _ in $(seq 1 "${1:-30}"); do
+    curl -fsS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  return 1
+}
+
+public_ip() { ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}'; }
+
+# The admin command, also used here: the service's own user and environment, without a shell evaluating the file.
+admin() {
+  local -a vars=()
+  local line
+  while IFS= read -r line; do
+    [[ $line =~ ^[A-Z_]+= ]] && vars+=("$line")
+  done < "$ENV"
+  env -i PATH=/usr/bin:/bin LANG=C.UTF-8 "${vars[@]}" \
+    setpriv --reuid="$ID" --regid="$ID" --init-groups --inh-caps=-all --no-new-privs \
+    "$PROGRAM/current/bin/$ID" "$@"
+}
+
+# --- mail server --------------------------------------------------------------------------------------------
+
+mail_server() {
+  if command -v doveconf >/dev/null 2>&1 && [ -d /etc/dovecot ]; then
+    echo dovecot
+  elif [ -d /etc/courier-imap ] || [ -d /etc/courier ] || command -v couriertcpd >/dev/null 2>&1; then
+    echo courier
+  else
+    echo none
+  fi
+}
+
+dovecot_version() { dovecot --version 2>/dev/null | awk '{print $1}'; }
+
+dovecot_conf_text() {
+  case "$(dovecot_version)" in
+    2.3.*)
+      cat <<CONF
+# IMAP Mail MCP (Plesk extension): a master user that opens any mailbox for the connector, only from this server.
+# Prefix 60 is outside the ranges Plesk reserves (10-20, 90-95). Removed when the extension is removed.
+auth_master_user_separator = *
+passdb {
+  driver = passwd-file
+  args = $DOVECOT_PASSWD
+  master = yes
+}
+CONF
+      ;;
+    *)
+      cat <<CONF
+# IMAP Mail MCP (Plesk extension): a master user that opens any mailbox for the connector, only from this server.
+# Prefix 60 is outside the ranges Plesk reserves (10-20, 90-95). Removed when the extension is removed.
+auth_master_user_separator = *
+passdb $ID-master {
+  driver = passwd-file
+  passwd_file_path = $DOVECOT_PASSWD
+  master = yes
+}
+CONF
+      ;;
+  esac
+}
+
+first_mailbox() {
+  "$PROGRAM/current/python/bin/python3" -I -c '
+import sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=5)
+row = db.execute("select mailbox_name, domain_name from mailbox_quota order by domain_name, mailbox_name limit 1").fetchone()
+print(f"{row[0]}@{row[1]}" if row else "")
+' "$USERDB" 2>/dev/null || true
+}
+
+mailbox_list() {
+  "$PROGRAM/current/python/bin/python3" -I -c '
+import json, sqlite3, sys
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=5)
+    rows = db.execute("select mailbox_name, domain_name from mailbox_quota order by domain_name, mailbox_name").fetchall()
+except sqlite3.Error:
+    rows = []
+print(json.dumps([f"{m}@{d}".lower() for m, d in rows]))
+' "$USERDB" 2>/dev/null || echo '[]'
+}
+
+# LOGIN and LOGOUT only, never a mailbox command; prints Dovecot's answer to LOGIN.
+master_login() {
+  local mailbox=$1 host=$2 user password
+  user=$(env_get MAILMCP_MASTER_USER)
+  password=$(env_get MAILMCP_MASTER_PASSWORD)
+  printf 'a LOGIN "%s*%s" "%s"\r\nb LOGOUT\r\n' "$mailbox" "$user" "$password" \
+    | timeout 15 bash -c "exec 3<>/dev/tcp/$host/143; cat >&3; cat <&3" 2>/dev/null | grep '^a ' || true
+}
+
+step_dovecot() {
+  case "$(mail_server)" in
+    courier) fail "this server runs Courier-IMAP; the connector needs Dovecot (Plesk: Tools & Settings → Updates → Add/Remove Components → Mail hosting features → Dovecot)" ;;
+    none) fail "no IMAP server found; install Dovecot in Plesk (Add/Remove Components → Mail server)" ;;
+  esac
+  local work reload=no
+  work=$(mktemp -d)
+  dovecot_conf_text > "$work/conf"
+  cmp -s "$work/conf" "$DOVECOT_CONF" || reload=yes
+  local backup
+  backup="$STATE/dovecot-backup.tar.gz"
+  tar -czf "$backup" -C /etc dovecot
+
+  local user password hash
+  user=$(env_get MAILMCP_MASTER_USER)
+  password=$(env_get MAILMCP_MASTER_PASSWORD)
+  # The hash is made from stdin, so the password never appears in a process list.
+  hash=$(printf '%s' "$password" | openssl passwd -6 -stdin)
+  (umask 077; printf '%s:{SHA512-CRYPT}%s::::::allow_nets=127.0.0.1/32,::1/128\n' "$user" "$hash" > "$DOVECOT_PASSWD.new")
+  chown root:root "$DOVECOT_PASSWD.new" && mv "$DOVECOT_PASSWD.new" "$DOVECOT_PASSWD"
+
+  rollback() {
+    echo "Rolling back the Dovecot change" >&2
+    mkdir -p "$work/restore" && tar -xzf "$backup" -C "$work/restore"
+    local file
+    for file in "$DOVECOT_CONF" "$DOVECOT_PASSWD"; do
+      if [ -e "$work/restore${file#/etc}" ]; then cp -p "$work/restore${file#/etc}" "$file"; else rm -f "$file"; fi
+    done
+    if [ "$reload" = yes ] && doveconf -n >/dev/null 2>&1; then systemctl reload dovecot || true; fi
+    rm -rf "$work"
+  }
+  if [ "$reload" = yes ]; then
+    install -m 0644 -o root -g root "$work/conf" "$DOVECOT_CONF"
+    if ! doveconf -n >/dev/null 2>"$work/err"; then
+      cat "$work/err" >&2; rollback; fail "Dovecot refused the configuration; nothing changed"
+    fi
+    systemctl reload dovecot
+    say "Dovecot: master user added (mail clients reconnect by themselves)"
+  fi
+  created_add dovecot
+  sleep 2
+  local mailbox answer
+  mailbox=$(first_mailbox)
+  if [ -z "$mailbox" ]; then
+    say "Dovecot: no mailbox on the server yet, so the master user was not tried"
+  else
+    answer=$(master_login "$mailbox" 127.0.0.1)
+    grep -q '^a OK' <<<"$answer" || { echo "$answer" >&2; rollback; fail "the master user does not work locally"; }
+    local ip
+    ip=$(public_ip)
+    if [ -n "$ip" ] && [ "$ip" != 127.0.0.1 ]; then
+      answer=$(master_login "$mailbox" "$ip")
+      if grep -q '^a OK' <<<"$answer"; then rollback; fail "the master user worked from the public address $ip"; fi
+    fi
+    say "Dovecot: the master user works from this server only"
+  fi
+  rm -rf "$work"
+}
+
+# --- program and service --------------------------------------------------------------------------------------
+
+write_unit() {
+  cat > "$UNIT.new" <<UNIT
+# IMAP Mail MCP, the mail connector for AI assistants. Written by the Plesk extension (imap-mail-mcp).
+[Unit]
+Description=IMAP Mail MCP (mail connector for AI assistants)
+After=network-online.target dovecot.service postfix.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=$ID
+Group=$ID
+# Read by systemd as root; the file itself is root's only, so the service (and the attachment reader it starts,
+# which gets none of this environment) cannot read it.
+EnvironmentFile=$ENV
+ExecStart=$PROGRAM/current/bin/$ID serve
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+TimeoutStopSec=20
+# The mail server comes first: at most one core, 1 GB and 128 tasks.
+MemoryMax=1G
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=128
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+UMask=0077
+# As the container did: a read-only system, no privileges, only the state directory writable.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=$STATE
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Not @resources: the attachment reader sets its own memory and CPU limits with setrlimit.
+SystemCallFilter=~@privileged
+InaccessiblePaths=-$ENV
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  if ! cmp -s "$UNIT.new" "$UNIT"; then
+    mv "$UNIT.new" "$UNIT"
+    systemctl daemon-reload
+  else
+    rm -f "$UNIT.new"
+  fi
+}
+
+write_wrapper() {
+  cat > "$WRAPPER" <<WRAP
+#!/bin/bash
+# Admin commands of IMAP Mail MCP (check, connections, pending, approve, revoke, audit, feedback), as the service's
+# user with its configuration. Written by the Plesk extension.
+exec $HERE/connector admin "\$@"
+WRAP
+  chmod 0755 "$WRAPPER"
+}
+
+cmd_install() {
+  local tarball=$RESOURCES/runtime.tar.gz
+  [ -f "$tarball" ] || fail "the extension has no program for this server ($tarball)"
+  [ "$(uname -m)" = x86_64 ] || fail "the connector runs on x86_64 servers for now (this one: $(uname -m))"
+  [ -d /run/systemd/system ] || fail "this server does not run systemd, which runs the connector as a service"
+
+  say "system user $ID"
+  id "$ID" >/dev/null 2>&1 || useradd --system --home-dir "$STATE" --no-create-home --shell /usr/sbin/nologin "$ID"
+  install -d -m 0700 -o "$ID" -g "$ID" "$STATE"
+  install -d -m 0750 -o root -g "$ID" "$CONF"
+  touch "$CREATED" && chmod 0600 "$CREATED"
+
+  say "program"
+  local work version release
+  install -d -m 0755 "$PROGRAM"
+  work=$(mktemp -d "$PROGRAM/.new.XXXXXX")
+  tar -xzf "$tarball" -C "$work" --no-same-owner
+  version=$(cat "$work/$ID/VERSION")
+  release="$PROGRAM/releases/$version-$(sha256sum "$tarball" | head -c 12)"
+  install -d -m 0755 "$PROGRAM/releases"
+  if [ ! -d "$release" ]; then
+    # Bytecode now, as root: the service's file system is read-only.
+    "$work/$ID/python/bin/python3" -I -m compileall -q -j 0 "$work/$ID/python/lib" >/dev/null 2>&1 || true
+    chown -R root:root "$work/$ID" && chmod -R go-w "$work/$ID"
+    mv "$work/$ID" "$release"
+  fi
+  rm -rf "$work"
+  local previous
+  previous=$(readlink "$PROGRAM/current" 2>/dev/null || true)
+  ln -sfn "$release" "$PROGRAM/current.new" && mv -T "$PROGRAM/current.new" "$PROGRAM/current"
+
+  say "configuration $CONF"
+  if [ ! -f "$ENV" ]; then
+    (umask 077; cat > "$ENV") <<ENV
+MAILMCP_MODE=local
+MAILMCP_DOMAIN=*
+MAILMCP_IMAP_HOST=127.0.0.1
+MAILMCP_IMAP_PORT=143
+MAILMCP_IMAP_SECURITY=none
+MAILMCP_SMTP_HOST=127.0.0.1
+MAILMCP_SMTP_PORT=465
+MAILMCP_SMTP_SECURITY=ssl
+MAILMCP_MASTER_USER=$ID
+MAILMCP_MASTER_PASSWORD=$(random 40)
+MAILMCP_SECRET_KEY=$(random 64)
+MAILMCP_ACCESS_FILE=$CONF/access.toml
+MAILMCP_MAILBOX_DB=$USERDB
+MAILMCP_STATE_DIR=$STATE
+MAILMCP_REDIRECT_HOSTS=claude.ai,claude.com,chatgpt.com
+MAILMCP_SEND_PER_HOUR=30
+MAILMCP_SEND_PER_DAY=200
+MAILMCP_PERMANENT_DELETE=0
+HOST=127.0.0.1
+PORT=$PORT
+FORWARDED_ALLOW_IPS=127.0.0.1
+ENV
+    say "secrets generated (not shown)"
+  fi
+  chown root:root "$ENV" && chmod 0600 "$ENV"
+  if [ ! -s "$CONF/access.toml" ]; then
+    cat > "$CONF/access.toml.new" <<'ACCESS'
+# Who sees which mailboxes in IMAP Mail MCP. Written by the Plesk extension's page; edit it there.
+# Every mailbox on the server signs in with its own password and opens its own mailbox.
+everyone_own_mailbox = true
+ACCESS
+    chown root:"$ID" "$CONF/access.toml.new" && chmod 0640 "$CONF/access.toml.new"
+    mv "$CONF/access.toml.new" "$CONF/access.toml"
+  fi
+
+  write_unit
+  write_wrapper
+  systemctl enable "$ID" >/dev/null 2>&1 || true
+
+  if [ -n "$(env_get MAILMCP_PUBLIC_URL)" ]; then
+    say "restart with $version"
+    systemctl restart "$ID"
+    if ! healthy 30; then
+      journalctl -u "$ID" -n 30 --no-pager 2>/dev/null || true
+      if [ -n "$previous" ] && [ "$previous" != "$release" ] && [ -d "$previous" ]; then
+        ln -sfn "$previous" "$PROGRAM/current.new" && mv -T "$PROGRAM/current.new" "$PROGRAM/current"
+        systemctl restart "$ID"
+        healthy 30 && fail "version $version does not answer; the previous one runs again"
+      fi
+      fail "the service does not answer"
+    fi
+  fi
+  # Older releases than the running and the previous one go.
+  local keep
+  for keep in "$PROGRAM"/releases/*; do
+    [ "$keep" = "$release" ] || [ "$keep" = "$previous" ] || rm -rf "$keep"
+  done
+  say "installed $version"
+}
+
+step_start() {
+  systemctl enable "$ID" >/dev/null 2>&1 || true
+  systemctl restart "$ID"
+  healthy 30 || { journalctl -u "$ID" -n 30 --no-pager >&2 2>/dev/null || true; fail "the connector does not answer on 127.0.0.1:$PORT"; }
+  say "connector runs"
+}
+
+# --- site, nginx, certificate ----------------------------------------------------------------------------------
+
+valid_host() { [[ $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; }
+
+step_nginx() {
+  local site=$1 work
+  work=$(mktemp -d)
+  install -d -m 0755 "$NGINX_DIR"
+  # The allow list sits outside conf.d, which nginx reads at http level for every site.
+  install -m 0644 "$RESOURCES/ai-clients.conf" "$NGINX_DIR/ai-clients.conf"
+  printf '%s\n' '# IMAP Mail MCP (Plesk extension): the request limit for the connector'"'"'s browser pages.' \
+    'limit_req_zone $binary_remote_addr zone=imap_mail_mcp_browser:1m rate=30r/m;' > "$NGINX_ZONE"
+  created_add nginx
+  # The extension's web server hook (plib/hooks/WebServer.php) adds the directives to this site's configuration.
+  if ! plesk sbin httpdmng --reconfigure-domain "$site" -no-restart >"$work/out" 2>&1 || ! nginx -t >>"$work/out" 2>&1; then
+    cat "$work/out" >&2
+    rm -rf "$NGINX_DIR" "$NGINX_ZONE"
+    plesk sbin httpdmng --reconfigure-domain "$site" -no-restart >/dev/null 2>&1 || true
+    rm -rf "$work"
+    fail "nginx refused the connector's configuration for $site; it was taken out again"
+  fi
+  rm -rf "$work"
+  grep -q "$NGINX_DIR/" "/var/www/vhosts/system/$site/conf/nginx.conf" 2>/dev/null \
+    || fail "Plesk wrote no connector directives for $site: the address saved on the extension's page is another one"
+  systemctl reload nginx 2>/dev/null || true
+  say "nginx: the connector behind https://$site"
+}
+
+step_site() {
+  local site=$1 webspace=$2
+  valid_host "$site" || fail "'$site' is not a host name"
+  if ! plesk bin site --info "$site" >/dev/null 2>&1; then
+    plesk bin subscription --info "$webspace" >/dev/null 2>&1 || fail "there is no subscription '$webspace' in Plesk"
+    local label=${site%%.*} out
+    out=$(mktemp)
+    # A subdomain of the subscription does not count against the license's domain limit; another host is a new site.
+    if [ "$site" = "$label.$webspace" ]; then
+      plesk bin subdomain --create "$label" -domain "$webspace" -www-root "$site" -php false >"$out" 2>&1 || true
+    else
+      plesk bin site --create "$site" -webspace-name "$webspace" -hosting true -hst_type phys -www-root "$site" \
+        -php false >"$out" 2>&1 || true
+    fi
+    if ! plesk bin site --info "$site" >/dev/null 2>&1; then
+      grep -v '^$' "$out" | tail -3 >&2
+      rm -f "$out"
+      fail "Plesk could not create the site $site"
+    fi
+    rm -f "$out"
+    created_add "site $site"
+    say "site $site created in $webspace"
+  fi
+  if [ "$(plesk db -Ne "select htype from domains where name='$site'")" != vrt_hst ]; then
+    plesk bin site --update "$site" -hosting true -hst_type phys -www-root "$site" -php false
+  fi
+}
+
+certificate_valid() {
+  curl -fsS -m 10 --resolve "$1:443:127.0.0.1" -o /dev/null "https://$1/.well-known/oauth-protected-resource/mcp" 2>/dev/null
+}
+
+step_certificate() {
+  local site=$1 email log
+  if certificate_valid "$site"; then say "certificate for $site: valid"; return 0; fi
+  log=$(mktemp)
+  email=$(plesk bin admin --info 2>/dev/null | sed -n 's/^E-mail:[[:space:]]*//Ip; s/^Email:[[:space:]]*//Ip' | head -1)
+  if timeout 300 plesk bin extension --exec letsencrypt cli.php -d "$site" -m "${email:-admin@$site}" >"$log" 2>&1; then
+    plesk bin site --update "$site" -ssl-redirect true >/dev/null 2>&1 || true
+    say "certificate for $site: Let's Encrypt (Plesk renews it)"
+  else
+    echo "WARNING: no Let's Encrypt certificate for $site yet: $(tail -3 "$log" | tr '\n' ' ')" >&2
+    echo "WARNING: the site's DNS record must point to this server; then run the setup again" >&2
+  fi
+  rm -f "$log"
+}
+
+# --- fail2ban -------------------------------------------------------------------------------------------------
+
+step_fail2ban() {
+  local site=$1
+  if ! systemctl is-active --quiet fail2ban 2>/dev/null; then
+    say "fail2ban does not run: skipped (the connector's own sign-in limits still apply)"
+    return 0
+  fi
+  local log=/var/www/vhosts/system/$site/logs/proxy_access_ssl_log
+  cat > "$F2B_FILTER" <<'FILTER'
+# IMAP Mail MCP (Plesk extension): a refused sign-in on /sign-in in nginx's log of the connector's site.
+[Definition]
+failregex = ^<HOST> -.*"POST /sign-in(?:\?\S*)? HTTP/[\d.]+" (?:401|429)
+ignoreregex =
+FILTER
+  cat > "$F2B_JAIL" <<JAIL
+# IMAP Mail MCP (Plesk extension). Retries, find time and ban time come from Plesk's [DEFAULT].
+[$ID]
+enabled  = true
+filter   = $ID
+logpath  = $log
+action   = iptables-multiport[name="$ID", port="80,443,143,993,110,995,4190,25,465,587", protocol="tcp"]
+JAIL
+  chmod 0644 "$F2B_FILTER" "$F2B_JAIL"
+  created_add fail2ban
+  touch "$log" 2>/dev/null || true
+  if ! fail2ban-client -t >/dev/null 2>&1 || ! fail2ban-client reload >/dev/null 2>&1; then
+    rm -f "$F2B_FILTER" "$F2B_JAIL"
+    fail2ban-client reload >/dev/null 2>&1 || true
+    echo "WARNING: fail2ban refused the jail; it was removed" >&2
+    return 0
+  fi
+  say "fail2ban: failed sign-ins ban the address like failed mail logins"
+}
+
+cmd_setup() {
+  local site=${1:-} webspace=${2:-}
+  [ -n "$site" ] && [ -n "$webspace" ] || fail "usage: setup <site> <webspace>"
+  site=${site,,}
+  [ -L "$PROGRAM/current" ] || cmd_install
+  step_dovecot
+  step_site "$site" "$webspace"
+  env_set MAILMCP_PUBLIC_URL "https://$site"
+  step_start
+  step_nginx "$site"
+  step_certificate "$site"
+  step_fail2ban "$site"
+  say "done: https://$site/mcp"
+}
+
+# --- access, license, approvals ---------------------------------------------------------------------------------
+
+cmd_access() {
+  local encoded=${1:-} tmp
+  [ -n "$encoded" ] || fail "usage: access <base64 toml>"
+  tmp=$(mktemp "$CONF/.access.XXXXXX")
+  printf '%s' "$encoded" | base64 -d > "$tmp" 2>/dev/null || { rm -f "$tmp"; fail "the access file is not valid base64"; }
+  [ "$(wc -c < "$tmp")" -le 65536 ] || { rm -f "$tmp"; fail "the access file is too large"; }
+  chown root:"$ID" "$tmp" && chmod 0640 "$tmp"
+  if ! admin check "$tmp"; then rm -f "$tmp"; fail "the access file was refused; the previous one stays"; fi
+  mv "$tmp" "$CONF/access.toml"
+  say "access file saved (applies from the next request)"
+}
+
+cmd_license() {
+  local key=${1:-} previous summary
+  [ -n "$key" ] || fail "usage: license <key>|-"
+  previous=$(env_get MAILMCP_LICENSE_KEY)
+  if [ "$key" = - ]; then
+    env_set MAILMCP_LICENSE_KEY ""
+  else
+    [[ $key =~ ^[A-Za-z0-9._-]{20,4096}$ ]] || fail "this is not a license key"
+    env_set MAILMCP_LICENSE_KEY "$key"
+  fi
+  summary=$(admin check 2>/dev/null | sed -n '2p' | sed 's/^ *//')
+  if [[ $summary == "License key refused"* ]]; then
+    env_set MAILMCP_LICENSE_KEY "$previous"
+    fail "${summary%%:*}; the key was not saved"
+  fi
+  if [ -n "$(env_get MAILMCP_PUBLIC_URL)" ]; then step_start >/dev/null; fi
+  say "${summary:-license saved}"
+}
+
+cmd_approve() {
+  local account=${1:-}
+  [[ $account =~ ^[A-Za-z0-9._%+\'\&-]+@[A-Za-z0-9.-]+$ ]] || fail "usage: approve <account address>"
+  admin approve "$account"
+}
+
+# --- status --------------------------------------------------------------------------------------------------
+
+json_string() { "$PROGRAM/current/python/bin/python3" -I -c 'import json, sys; print(json.dumps(sys.stdin.read().strip()))' 2>/dev/null || echo '""'; }
+
+cmd_status() {
+  local server version="" master=false service installed=false health=false site url cert=false f2b=missing
+  local runtime="" check="" connections='[]' pending='[]' mailboxes='[]'
+  server=$(mail_server)
+  [ "$server" = dovecot ] && version=$(dovecot_version)
+  [ -f "$DOVECOT_CONF" ] && [ -f "$DOVECOT_PASSWD" ] && master=true
+  [ -L "$PROGRAM/current" ] && installed=true && runtime=$(cat "$PROGRAM/current/VERSION" 2>/dev/null)
+  service=$(systemctl is-active "$ID" 2>/dev/null || true)
+  curl -fsS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && health=true
+  url=$(env_get MAILMCP_PUBLIC_URL)
+  site=${url#https://}
+  [ -n "$site" ] && certificate_valid "$site" && cert=true
+  if systemctl is-active --quiet fail2ban 2>/dev/null; then
+    f2b=off
+    fail2ban-client status "$ID" >/dev/null 2>&1 && f2b=on
+  fi
+  if [ "$installed" = true ]; then
+    check=$(admin check 2>&1 | json_string)
+    mailboxes=$(mailbox_list)
+    if [ -f "$STATE/state.sqlite3" ]; then
+      connections=$(admin connections --json 2>/dev/null || echo '[]')
+      pending=$(admin pending --json 2>/dev/null || echo '[]')
+    fi
+  fi
+  local licensed=false
+  [ -n "$(env_get MAILMCP_LICENSE_KEY)" ] && licensed=true
+  cat <<JSON
+{"mail_server": "$server", "dovecot_version": "$version", "master_user": $master, "installed": $installed,
+ "runtime": "$runtime", "service": "$service", "healthy": $health, "public_url": "$url", "certificate": $cert,
+ "fail2ban": "$f2b", "license_key": $licensed, "check": ${check:-\"\"}, "mailboxes": $mailboxes,
+ "connections": $connections, "pending": $pending, "arch": "$(uname -m)"}
+JSON
+}
+
+# --- uninstall ------------------------------------------------------------------------------------------------
+
+cmd_uninstall() {
+  say "service"
+  systemctl disable --now "$ID" >/dev/null 2>&1 || true
+  rm -rf "$UNIT" "$UNIT.d" "$WRAPPER"
+  systemctl daemon-reload 2>/dev/null || true
+
+  if [ -f "$DOVECOT_CONF" ] || [ -f "$DOVECOT_PASSWD" ]; then
+    say "Dovecot master user"
+    rm -f "$DOVECOT_CONF" "$DOVECOT_PASSWD"
+    doveconf -n >/dev/null 2>&1 && systemctl reload dovecot 2>/dev/null || true
+  fi
+
+  if [ -f "$F2B_FILTER" ] || [ -f "$F2B_JAIL" ]; then
+    say "fail2ban jail"
+    rm -f "$F2B_FILTER" "$F2B_JAIL"
+    fail2ban-client reload >/dev/null 2>&1 || true
+  fi
+
+  local line site
+  while IFS= read -r line; do
+    case "$line" in
+      "site "*)
+        site=${line#site }
+        if valid_host "$site" && plesk bin site --info "$site" >/dev/null 2>&1; then
+          say "site $site (created by the extension)"
+          plesk bin site --remove "$site" >/dev/null 2>&1 || echo "WARNING: could not remove the site $site" >&2
+        fi
+        ;;
+    esac
+  done < <(cat "$CREATED" 2>/dev/null)
+  # Sites whose configuration includes the connector's directives (the one that existed before setup stays). Without
+  # the files below the web server hook gives none, so Plesk rewrites them clean; all in one go, or nginx's check of
+  # one site would trip over the other's include.
+  local sites
+  sites=$(grep -l "$NGINX_DIR/" /var/www/vhosts/system/*/conf/nginx.conf 2>/dev/null \
+    | sed 's#^/var/www/vhosts/system/##; s#/conf/nginx.conf$##' | paste -sd, - || true)
+  if [ -f "$NGINX_ZONE" ] || [ -d "$NGINX_DIR" ]; then
+    say "nginx"
+    rm -rf "$NGINX_ZONE" "$NGINX_DIR"
+  fi
+  if [ -n "$sites" ]; then
+    say "the connector's directives taken out of $sites"
+    plesk sbin httpdmng --reconfigure-domains "$sites" -no-restart >/dev/null 2>&1 \
+      || echo "WARNING: Plesk could not rewrite the web server configuration of $sites" >&2
+  fi
+  nginx -t >/dev/null 2>&1 && { systemctl reload nginx 2>/dev/null || true; }
+
+  say "program, configuration and state"
+  rm -rf "$PROGRAM" "$CONF" "$STATE"
+  userdel "$ID" >/dev/null 2>&1 || true
+  getent group "$ID" >/dev/null 2>&1 && groupdel "$ID" >/dev/null 2>&1 || true
+  say "removed"
+}
+
+command=${1:-}
+shift || true
+case "$command" in
+  install) cmd_install ;;
+  status) cmd_status ;;
+  setup) cmd_setup "$@" ;;
+  access) cmd_access "$@" ;;
+  license) cmd_license "$@" ;;
+  approve) cmd_approve "$@" ;;
+  admin) admin "$@" ;;
+  uninstall) cmd_uninstall ;;
+  dovecot) step_dovecot ;;
+  site) [ $# = 2 ] || fail "usage: site <site> <webspace>"; step_site "${1,,}" "$2" ;;
+  nginx) [ $# = 1 ] || fail "usage: nginx <site>"; valid_host "${1,,}" || fail "'$1' is not a host name"; step_nginx "${1,,}" ;;
+  start) step_start ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

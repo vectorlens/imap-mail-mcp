@@ -1,0 +1,100 @@
+# The Plesk extension: the ZIP (with the connector's self-contained program for x86_64) and its install tests.
+#   pull request touching the extension -> build, PHP tests, install tests; the ZIP as a workflow artifact
+#   tag v1.2.3                          -> the same, then imap-mail-mcp-1.2.3-<run>.zip on the GitHub release v1.2.3
+# A Plesk server installs it with: plesk bin extension -i <zip>   (or --install-url <release asset URL>)
+# Actions are pinned to commit SHAs, which their owners cannot move; Dependabot proposes updates.
+name: plesk
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["plesk/**", "src/**", "uv.lock", "pyproject.toml", ".github/workflows/plesk.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      zip: ${{ steps.zip.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.12"
+      - name: Tag and version agree
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "${GITHUB_REF_NAME#v}" = "$(uv version --short)"
+      - name: PHP lint and the page's tests
+        run: |
+          find plesk \( -name '*.php' -o -name '*.phtml' \) -print0 | while IFS= read -r -d '' file; do php -l "$file"; done
+          php plesk/test/page_test.php
+      - name: Shell checks
+        run: shellcheck -S warning plesk/sbin/connector plesk/build/*.sh plesk/test/*.sh
+      - id: zip
+        run: |
+          plesk/build/package.sh "$GITHUB_RUN_NUMBER"
+          echo "name=$(basename dist/plesk/imap-mail-mcp-*.zip)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plesk-extension
+          path: dist/plesk/imap-mail-mcp-*.zip
+          if-no-files-found: error
+
+  install-test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [systemd, plesk, dovecot23]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Docker Hub refuses anonymous pulls from runners' shared addresses at times (429); Google's mirror serves the
+      # same public images.
+      - name: Pull Docker Hub images through mirror.gcr.io
+        run: |
+          conf=/etc/docker/daemon.json
+          { [ -s "$conf" ] && cat "$conf" || echo '{}'; } | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' > /tmp/daemon.json
+          sudo mv /tmp/daemon.json "$conf" && sudo systemctl restart docker && docker info --format '{{.RegistryConfig.Mirrors}}'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plesk-extension
+          path: dist/plesk
+      - name: Install test (${{ matrix.test }})
+        run: plesk/test/${{ matrix.test }}.sh dist/plesk/${{ needs.build.outputs.zip }}
+
+  release:
+    needs: [build, install-test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plesk-extension
+          path: dist/plesk
+      - name: Attach the ZIP to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$REPO" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$REPO" --title "$GITHUB_REF_NAME" --notes-file /dev/null
+          gh release upload "$GITHUB_REF_NAME" dist/plesk/imap-mail-mcp-*.zip --repo "$REPO" --clobber

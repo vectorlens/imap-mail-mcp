@@ -1,0 +1,5 @@
+// IMAP Mail MCP droplet: daily package lists and unattended security upgrades (Ubuntu's -security pocket, Docker
+// included). The droplet does not reboot by itself; the MOTD says when a reboot is pending.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";

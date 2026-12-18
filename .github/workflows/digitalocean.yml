@@ -1,0 +1,51 @@
+# The DigitalOcean Marketplace image definition: Packer template and scripts. Validation only; images are built on
+# DigitalOcean by hand (digitalocean/imap-mail-mcp.pkr.hcl) and tested locally with digitalocean/tests/lima.sh.
+# Actions are pinned to commit SHAs, which their owners cannot move; Dependabot proposes updates.
+name: digitalocean
+
+on:
+  push:
+    branches: [main]
+    paths: ["digitalocean/**", ".github/workflows/digitalocean.yml"]
+  pull_request:
+    paths: ["digitalocean/**", ".github/workflows/digitalocean.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: digitalocean
+    env:
+      CHECKPOINT_DISABLE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-packer@ce93c3c08a6c2ff2275bf4b54ff0d9a75f6c9789 # v3.4.0
+        with:
+          version: "1.16.3"
+      - run: packer fmt -check -diff .
+      - run: packer init imap-mail-mcp.pkr.hcl
+      - run: packer validate -var do_token=validate-only -var connector_version=0.0.0 imap-mail-mcp.pkr.hcl
+      # scripts/90-cleanup.sh and scripts/99-img-check.sh are DigitalOcean's files, kept unchanged.
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck -x -P files/opt/imap-mail-mcp \
+            scripts/05-packages.sh scripts/10-imap-mail-mcp.sh scripts/18-force-ssh-logout.sh \
+            scripts/20-application-tag.sh files/opt/imap-mail-mcp/*.sh \
+            files/var/lib/cloud/scripts/per-instance/001_onboot files/etc/update-motd.d/99-imap-mail-mcp tests/*.sh
+      - name: compose file
+        run: |
+          printf 'CONNECTOR_IMAGE=ghcr.io/vectorlens/imap-mail-mcp\nCONNECTOR_VERSION=0.0.0\nCONNECTOR_MEMORY=512m\nCONNECTOR_CPUS=1\n' > /tmp/stack.env
+          sudo install -d /etc/imap-mail-mcp && sudo touch /etc/imap-mail-mcp/env
+          docker compose -f files/opt/imap-mail-mcp/compose.yaml --env-file /tmp/stack.env config --quiet

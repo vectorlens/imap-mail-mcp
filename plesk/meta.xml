@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module>
+    <id>imap-mail-mcp</id>
+    <name>IMAP Mail MCP</name>
+    <description>The server's mailboxes in Claude and ChatGPT. Each person connects their own mailbox with its password.</description>
+    <category>mail</category>
+    <version>@VERSION@</version>
+    <release>@RELEASE@</release>
+    <vendor>VECTORLENS</vendor>
+    <url>https://vectorlens.ai</url>
+    <support_url>https://vectorlens.ai</support_url>
+    <os>unix</os>
+    <plesk_min_version>18.0.50</plesk_min_version>
+</module>

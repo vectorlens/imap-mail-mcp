@@ -1,0 +1,34 @@
+# Who sees which mailboxes in the mail connector (IMAP Mail).
+#
+# Changes apply from the next request, without a restart. After editing, check the file:
+#   sudo imap-mail-mcp check
+# A file with an error is refused and the last valid version stays in force.
+#
+# [access]: the account someone signs in to the connector with (an address in the domain and that mailbox's password)
+#           → the list of mailboxes this account sees.
+#   "office"  one mailbox (a full address such as office@example.com works too)
+#
+# Community edition (no license key): every account with a non-empty list opens only its own mailbox,
+#   e.g. "office" = ["office"].
+# Team edition (MAILMCP_LICENSE_KEY) adds mailboxes other than one's own:
+#   "*"       every mailbox on the server, also ones created later
+#   "@name"   a group from the [groups] section
+#
+# everyone_own_mailbox = true: every mailbox on the server may sign in and opens its own mailbox, without listing it
+#   (the Plesk extension's default). [access] then lists only those who see more; an empty list shuts one out.
+#   Without `domain`, every address is written in full (name@domain) and mailboxes of every domain count.
+#
+# Taking access away: remove the account from [access] or change its mailbox password in Plesk.
+# Both take effect at once and close its connections for good: an account added back has to connect again.
+#
+# The first install (deploy/install.sh) writes the server's domain here; while [access] is empty, nobody can sign in.
+
+domain = "example.com"
+
+[groups]
+# support = ["support", "shop", "office"]
+
+[access]
+# "office" = ["office"]
+# "admin" = ["*"]            (team edition)
+# "support" = ["@support"]   (team edition)

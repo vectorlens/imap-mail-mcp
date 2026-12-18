@@ -1,0 +1,206 @@
+# Synthetic metadata profile for the sandbox: an invented outdoor-gear retailer on example.com, with made-up
+# mailboxes, folders and counts. Each row is one folder that seed.py creates; messages and unseen are scaled down
+# when the seed fills it.
+# mailbox	folder	subscribed	messages	unseen	vsize
+zoe.adams@example.com	INBOX	sub	2862	143	175229530
+zoe.adams@example.com	INBOX.Trash	sub	0	0	0
+zoe.adams@example.com	INBOX.Drafts	sub	6	0	696397
+zoe.adams@example.com	INBOX.Sent	sub	280	0	38864846
+zoe.adams@example.com	INBOX.Spam	sub	235	175	19796733
+zoe.adams@example.com	INBOX.Payroll – Gehälter	sub	1234	61	150986237
+zoe.adams@example.com	INBOX.Übriges	sub	191	57	6270638
+zoe.adams@example.com	INBOX.Suppliers	sub	1966	0	100039956
+zoe.adams@example.com	INBOX.Suppliers.Proveedores España	sub	56	0	3556973
+zoe.adams@example.com	INBOX.Trade shows	sub	178	53	5554726
+zoe.adams@example.com	INBOX.Trade shows.Messe München 2026	sub	69	0	2219089
+zoe.adams@example.com	INBOX.Board	sub	187	56	9232306
+zoe.adams@example.com	INBOX.Lease	sub	18	0	1926061
+zoe.adams@example.com	INBOX.Insurance	sub	29	0	575965
+zoe.adams@example.com	INBOX.Reading list	unsub	451	135	47090460
+zoe.adams@example.com	INBOX.Archive	unsub	151	45	19467219
+zoe.adams@example.com	INBOX.Archive.2024	unsub	0	0	0
+zoe.adams@example.com	INBOX.Pingüino Ñandú	sub	0	0	0
+emma.carter@example.com	INBOX	sub	8502	85	700537791
+emma.carter@example.com	INBOX.Trash	sub	265	2	11791706
+emma.carter@example.com	INBOX.Drafts	sub	17	0	890259
+emma.carter@example.com	INBOX.Sent	sub	2091	0	137397312
+emma.carter@example.com	INBOX.Spam	sub	0	0	0
+emma.carter@example.com	INBOX.Retail	sub	875	8	47563518
+emma.carter@example.com	INBOX.Retail.Store visits	sub	32	1	3745764
+emma.carter@example.com	INBOX.Forecasts	sub	58	0	5787795
+emma.carter@example.com	INBOX.Key accounts	sub	178	8	7388676
+emma.carter@example.com	INBOX.Key accounts.Clubs & Schools	sub	239	0	30777096
+emma.carter@example.com	INBOX.Travel	sub	20	6	1823182
+emma.carter@example.com	INBOX.Webinars	unsub	1685	3	175042598
+emma.carter@example.com	INBOX.Hiring	unsub	0	0	0
+support@example.com	INBOX	sub	26424	0	2457093724
+support@example.com	INBOX.Trash	sub	192	0	6589587
+support@example.com	INBOX.Drafts	sub	16	0	1991026
+support@example.com	INBOX.Sent	sub	1388	0	128521040
+support@example.com	INBOX.Spam	sub	840	619	117599071
+support@example.com	INBOX.Resolved	sub	535	26	15083124
+support@example.com	INBOX.Reviews	sub	83	0	2831777
+support@example.com	INBOX.Reviews.Rezensionen	sub	424	127	13997952
+support@example.com	INBOX.Warranty	sub	1839	3	165334979
+support@example.com	INBOX.Warranty.2025	unsub	2331	23	121131551
+support@example.com	INBOX.Couriers	sub	183	54	21886171
+support@example.com	INBOX.Canned replies	sub	22	0	1541824
+support@example.com	INBOX.Escalations	sub	0	0	0
+shop@example.com	INBOX	sub	22311	223	818712099
+shop@example.com	INBOX.Trash	unsub	1661	3	100994066
+shop@example.com	INBOX.Drafts	sub	0	0	0
+shop@example.com	INBOX.Sent	sub	275	0	23595278
+shop@example.com	INBOX.Spam	sub	797	536	17067637
+shop@example.com	INBOX.Marketplaces	sub	156	0	13459332
+shop@example.com	INBOX.Marketplaces.Gearlist	sub	1279	0	141477781
+shop@example.com	INBOX.Marketplaces.Bergmarkt	sub	143	0	6219938
+shop@example.com	INBOX.Returns	sub	122	1	11560465
+shop@example.com	INBOX.Returns.Rücksendungen DE	sub	175	8	6008773
+shop@example.com	INBOX.Gift cards	sub	0	0	0
+shop@example.com	INBOX.Pedidos España	sub	223	0	13239176
+office@example.com	INBOX	sub	10630	0	746005294
+office@example.com	INBOX.Trash	sub	84	0	2913110
+office@example.com	INBOX.Drafts	sub	0	0	0
+office@example.com	INBOX.Sent	sub	1844	0	243896879
+office@example.com	INBOX.Spam	sub	128	114	8718986
+office@example.com	INBOX.Utilities	sub	54	0	5792652
+office@example.com	INBOX.Archive	sub	35	0	4240505
+office@example.com	INBOX.Archive.Press kit 	sub	0	0	0
+office@example.com	INBOX.[Gmail]	unsub	1644	3	195611478
+office@example.com	INBOX.[Gmail].Gesendet	unsub	2145	0	150144725
+office@example.com	INBOX.[Gmail].Papierkorb	unsub	969	48	53401101
+office@example.com	INBOX.[Gmail].Markiert	sub	145	43	9508894
+office@example.com	INBOX.[Gmail].Alle Nachrichten	unsub	13212	0	1273005328
+office@example.com	INBOX.Landlord	sub	10	0	854798
+office@example.com	INBOX.Kassenbelege	sub	248	2	4809471
+office@example.com	INBOX.Contracts	sub	68	0	6752777
+office@example.com	INBOX.Contracts.Signed	sub	108	0	12677857
+office@example.com	INBOX.Contracts.To sign	unsub	0	0	0
+finance@example.com	INBOX	sub	5630	56	235734149
+finance@example.com	INBOX.Trash	sub	0	0	0
+finance@example.com	INBOX.Drafts	sub	0	0	0
+finance@example.com	INBOX.Sent	sub	0	0	0
+finance@example.com	INBOX.Spam	sub	1754	1458	216629891
+finance@example.com	INBOX.Rechnungen	sub	1177	353	128654715
+finance@example.com	INBOX.Facturas	sub	149	0	7506079
+finance@example.com	INBOX.Year end	sub	106	5	7710302
+finance@example.com	INBOX.Year end.2025	unsub	50	15	3473901
+rentals@example.com	INBOX	sub	2206	0	139233709
+rentals@example.com	INBOX.Trash	sub	1725	517	138173580
+rentals@example.com	INBOX.Drafts	sub	16	0	756401
+rentals@example.com	INBOX.Sent	sub	1027	0	138138692
+rentals@example.com	INBOX.Spam	sub	0	0	0
+rentals@example.com	INBOX.Bookings	sub	1592	477	187552843
+rentals@example.com	INBOX.Deposits	sub	209	62	5073059
+liam.brooks@example.com	INBOX	sub	1924	19	55588893
+liam.brooks@example.com	INBOX.Trash	sub	1010	0	95851774
+liam.brooks@example.com	INBOX.Drafts	sub	0	0	0
+liam.brooks@example.com	INBOX.Sent	sub	2085	0	276681437
+liam.brooks@example.com	INBOX.Spam	sub	2291	1561	57435325
+liam.brooks@example.com	INBOX.Carriers	sub	112	33	2382515
+liam.brooks@example.com	INBOX.Stocktake	sub	28	8	3844690
+nina.patel@example.com	INBOX	sub	403	120	32229886
+nina.patel@example.com	INBOX.Trash	sub	0	0	0
+nina.patel@example.com	INBOX.Drafts	sub	0	0	0
+nina.patel@example.com	INBOX.Sent	sub	482	0	18770807
+nina.patel@example.com	INBOX.Spam	sub	1965	1314	112834788
+nina.patel@example.com	INBOX.Samples	sub	47	0	6296225
+nina.patel@example.com	INBOX.Samples.Approved	sub	131	6	18210230
+nina.patel@example.com	INBOX.Proveedores	sub	37	11	2784617
+nina.patel@example.com	INBOX.Proveedores.Envíos	sub	1	0	46583
+oscar.reid@example.com	INBOX	sub	1727	518	179882664
+oscar.reid@example.com	INBOX.Trash	sub	1553	3	126007135
+oscar.reid@example.com	INBOX.Drafts	sub	8	0	947527
+oscar.reid@example.com	INBOX.Sent	sub	1970	0	139935215
+oscar.reid@example.com	INBOX.Spam	sub	189	145	8912349
+oscar.reid@example.com	INBOX.Photo shoots	sub	189	0	16508085
+oscar.reid@example.com	INBOX.Influencers	unsub	238	0	15440638
+priya.shah@example.com	INBOX	sub	300	90	21645589
+priya.shah@example.com	INBOX.Trash	sub	0	0	0
+priya.shah@example.com	INBOX.Drafts	sub	0	0	0
+priya.shah@example.com	INBOX.Sent	sub	151	0	6393587
+priya.shah@example.com	INBOX.Spam	sub	2169	1401	163469499
+priya.shah@example.com	INBOX.Escalated	sub	115	0	5457796
+tom.baker@example.com	INBOX	sub	1153	0	35272035
+tom.baker@example.com	INBOX.Trash	sub	0	0	0
+tom.baker@example.com	INBOX.Drafts	sub	25	0	2919105
+tom.baker@example.com	INBOX.Sent	sub	0	0	0
+tom.baker@example.com	INBOX.Spam	sub	144	111	5673442
+tom.baker@example.com	INBOX.Rota	sub	33	0	1032959
+tom.baker@example.com	INBOX.Store	sub	141	0	19225071
+hannah.kim@example.com	INBOX	unsub	1462	0	30392107
+hannah.kim@example.com	INBOX.Trash	sub	158	0	9584706
+hannah.kim@example.com	INBOX.Drafts	sub	0	0	0
+hannah.kim@example.com	INBOX.Sent	sub	1054	0	78042969
+hannah.kim@example.com	INBOX.Spam	sub	153	92	8656642
+hannah.kim@example.com	INBOX.[Gmail]	unsub	976	48	136212436
+hannah.kim@example.com	INBOX.[Gmail].Enviados	unsub	1286	0	176159279
+hannah.kim@example.com	INBOX.[Gmail].Papelera	unsub	47514	37880	4833789357
+hannah.kim@example.com	INBOX.[Gmail].Destacados	unsub	123	0	9896575
+hannah.kim@example.com	INBOX.[Gmail].Todos	unsub	7948	79	183584378
+workshop@example.com	INBOX	sub	1181	0	106900964
+workshop@example.com	INBOX.Trash	sub	227	0	6860407
+workshop@example.com	INBOX.Drafts	sub	0	0	0
+workshop@example.com	INBOX.Sent	sub	536	0	67199802
+workshop@example.com	INBOX.Spam	sub	144	93	8569979
+workshop@example.com	INBOX.Repairs	sub	179	0	24308774
+workshop@example.com	INBOX.Repairs.Waiting for parts	sub	84	25	10561655
+workshop@example.com	INBOX.Reparaturen	sub	99	0	12077997
+warehouse@example.com	INBOX	sub	8784	17	275443323
+warehouse@example.com	INBOX.Trash	sub	95	4	6990965
+warehouse@example.com	INBOX.Drafts	sub	21	0	2046759
+warehouse@example.com	INBOX.Sent	unsub	1816	0	57439998
+warehouse@example.com	INBOX.Spam	sub	0	0	0
+marketing@example.com	INBOX	sub	1131	56	57625728
+marketing@example.com	INBOX.Trash	sub	0	0	0
+marketing@example.com	INBOX.Drafts	sub	0	0	0
+marketing@example.com	INBOX.Sent	sub	0	0	0
+marketing@example.com	INBOX.Spam	sub	1618	1006	185417116
+marketing@example.com	INBOX.Campaigns	sub	255	0	14225563
+marketing@example.com	INBOX.Campaigns.Spring 2026	sub	189	0	8447247
+marketing@example.com	INBOX.Campaigns.Winter 2026	sub	7	0	449235
+events@example.com	INBOX	sub	202	0	25466146
+events@example.com	INBOX.Trash	sub	0	0	0
+events@example.com	INBOX.Drafts	sub	0	0	0
+events@example.com	INBOX.Sent	sub	366	0	35624595
+events@example.com	INBOX.Spam	sub	142	87	19595243
+events@example.com	INBOX.Trail days	sub	169	50	22818767
+careers@example.com	INBOX	sub	249	12	22052151
+careers@example.com	INBOX.Trash	sub	0	0	0
+careers@example.com	INBOX.Drafts	sub	13	0	1388522
+careers@example.com	INBOX.Sent	sub	0	0	0
+careers@example.com	INBOX.Spam	sub	252	151	8013780
+press@example.com	INBOX	sub	35	0	886976
+press@example.com	INBOX.Trash	sub	0	0	0
+press@example.com	INBOX.Drafts	sub	0	0	0
+press@example.com	INBOX.Sent	sub	0	0	0
+press@example.com	INBOX.Spam	sub	246	196	22134137
+it@example.com	INBOX	sub	842	1	57403233
+it@example.com	INBOX.Trash	sub	2283	684	61000717
+it@example.com	INBOX.Drafts	sub	12	0	760042
+it@example.com	INBOX.Sent	sub	0	0	0
+it@example.com	INBOX.Spam	sub	0	0	0
+it@example.com	INBOX.Alerts	unsub	5046	252	489795472
+it@example.com	INBOX.Backups	sub	2272	681	241646577
+noreply@example.com	INBOX	unsub	1378	413	41342929
+noreply@example.com	INBOX.Trash	sub	0	0	0
+noreply@example.com	INBOX.Drafts	sub	0	0	0
+noreply@example.com	INBOX.Sent	sub	1645	0	141558532
+noreply@example.com	INBOX.Spam	sub	0	0	0
+trade@example.com	INBOX	sub	2118	0	170718655
+trade@example.com	INBOX.Trash	sub	186	55	8444703
+trade@example.com	INBOX.Drafts	sub	10	0	682669
+trade@example.com	INBOX.Sent	sub	0	0	0
+trade@example.com	INBOX.Spam	sub	228	163	25273493
+trade@example.com	INBOX.Händler	sub	34	0	698499
+trade@example.com	INBOX.Distribuidores	sub	173	0	4949994
+clubs@example.com	INBOX	sub	236	70	11710659
+clubs@example.com	INBOX.Trash	sub	0	0	0
+clubs@example.com	INBOX.Drafts	sub	18	0	930631
+clubs@example.com	INBOX.Sent	sub	2313	0	266935534
+clubs@example.com	INBOX.Spam	sub	0	0	0
+dmarc-reports@example.com	INBOX	sub	2850	28	196296274
+dmarc-reports@example.com	INBOX.Trash	sub	697	34	62540598
+dmarc-reports@example.com	INBOX.Drafts	sub	10	0	680547
+dmarc-reports@example.com	INBOX.Sent	sub	1513	0	108029509
+dmarc-reports@example.com	INBOX.Spam	unsub	1919	1479	191385192

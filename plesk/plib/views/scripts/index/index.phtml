@@ -1,0 +1,214 @@
+<?php
+/** @var Zend_View $this */
+$e = function ($value) {
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+};
+$status = $this->status;
+$steps = $this->steps;
+$mcp = $this->mcpUrl;
+$byKey = [];
+foreach ($steps as $step) {
+    $byKey[$step['key']] = $step;
+}
+$licensed = $status && !empty($status['license_key']);
+$pending = $status ? (array) $status['pending'] : [];
+$mailboxes = $status ? (array) $status['mailboxes'] : [];
+$open = function ($key) use ($byKey) {
+    return $byKey[$key]['state'] === 'current';
+};
+$header = function ($step) use ($e) {
+    $mark = $step['state'] === 'done' ? '✓' : $step['number'];
+    $summary = $step['summary'] !== '' ? '<span class="imm-summary">' . $e($step['summary']) . '</span>' : '';
+    return '<span class="imm-number imm-' . $e($step['state']) . '">' . $e($mark) . '</span>'
+        . '<span class="imm-title">' . $e($step['title']) . '</span>' . $summary;
+};
+$people = $this->shares ?: [];
+$rows = [];
+foreach ($people as $person => $others) {
+    $rows[] = [$person, implode(', ', $others)];
+}
+$rows[] = ['', ''];
+?>
+<link rel="stylesheet" href="<?= $e($this->baseUrl) ?>app.css">
+<div class="imm" id="imm">
+  <p class="imm-lead">Your server's mailboxes in Claude and ChatGPT. Each person connects their own mailbox and signs in with its password.</p>
+
+  <?php $problem = $this->installError && !($status && !empty($status['installed']))
+      ? 'Installing the program failed: ' . $this->installError : $this->blocker; ?>
+  <?php if ($problem): ?>
+    <div class="imm-alert imm-error" id="step-blocked">
+      <?= $e($problem) ?>
+      <form method="post" action="<?= $e($this->urls['repair']) ?>" class="imm-inline">
+        <button type="submit" class="btn imm-primary">Try again</button>
+      </form>
+    </div>
+  <?php endif; ?>
+
+  <?php if ($pending): ?>
+    <section class="imm-approvals" id="step-approvals">
+      <h3>Waiting for your approval</h3>
+      <p>These connections open more than their own mailbox. Nothing can be read until you approve them.</p>
+      <table class="imm-table">
+        <tr><th>Account</th><th>AI client</th><th>Since</th><th>From</th><th></th></tr>
+        <?php foreach ($pending as $row): ?>
+          <tr>
+            <td><?= $e($row['account']) ?></td>
+            <td><?= $e($row['client'] ?? '') ?></td>
+            <td><?= $e(date('Y-m-d H:i', (int) ($row['created_at'] ?? 0))) ?></td>
+            <td><?= $e($row['remote'] ?? '') ?></td>
+            <td>
+              <form method="post" action="<?= $e($this->urls['approve']) ?>" class="imm-inline">
+                <input type="hidden" name="account" value="<?= $e($row['account']) ?>">
+                <button type="submit" class="btn">Approve</button>
+              </form>
+            </td>
+          </tr>
+        <?php endforeach; ?>
+      </table>
+    </section>
+  <?php endif; ?>
+
+  <ol class="imm-steps">
+    <?php $step = $byKey['address']; ?>
+    <li class="imm-step imm-step-<?= $e($step['state']) ?>" id="step-address">
+      <details <?= $open('address') && !$this->blocker ? 'open' : '' ?>>
+        <summary><?= $header($step) ?></summary>
+        <div class="imm-body">
+          <?php if ($status && !empty($status['public_url']) && empty($status['certificate'])): ?>
+            <div class="imm-alert imm-warning">
+              <?= $e(preg_replace('#^https://#', '', $status['public_url'])) ?> has no valid certificate yet. Point its DNS
+              A record to this server (without a proxy in front), wait a few minutes and set up again.
+            </div>
+          <?php endif; ?>
+          <?php if (!$this->webspaces): ?>
+            <p>Create a subscription with web hosting first: the connector's address becomes a site in it.</p>
+          <?php else: ?>
+            <form method="post" action="<?= $e($this->urls['setup']) ?>" class="imm-form">
+              <label>Address
+                <input type="text" name="site" value="<?= $e($this->site) ?>" required pattern="[a-z0-9.-]+\.[a-z]{2,}" spellcheck="false">
+              </label>
+              <label>In the subscription
+                <select name="webspace">
+                  <?php foreach ($this->webspaces as $name): ?>
+                    <option value="<?= $e($name) ?>" <?= $name === $this->webspace ? 'selected' : '' ?>><?= $e($name) ?></option>
+                  <?php endforeach; ?>
+                </select>
+              </label>
+              <p class="imm-hint">Creates the site with a Let's Encrypt certificate, adds a Dovecot master user that works only from
+                this server (open IMAP sessions reconnect once) and starts the connector.</p>
+              <button type="submit" class="btn <?= $open('address') && !$this->blocker ? 'imm-primary' : '' ?>" <?= $this->blocker ? 'disabled' : '' ?>>
+                <?= $step['state'] === 'done' ? 'Set up again' : 'Set up the connector' ?>
+              </button>
+            </form>
+          <?php endif; ?>
+        </div>
+      </details>
+    </li>
+
+    <?php $step = $byKey['mailboxes']; ?>
+    <li class="imm-step imm-step-<?= $e($step['state']) ?>" id="step-mailboxes">
+      <details>
+        <summary><?= $header($step) ?></summary>
+        <div class="imm-body">
+          <form method="post" action="<?= $e($this->urls['access']) ?>" class="imm-form">
+            <p>Every mailbox on this server can connect and opens only its own mail
+              (<?= $e(count($mailboxes)) ?> mailboxes now; new ones work at once).</p>
+            <h4>Shared mailboxes</h4>
+            <?php if ($licensed): ?>
+              <p class="imm-hint">People who also open other mailboxes, such as office@ or sales@. Their new connections wait for
+                your approval on this page.</p>
+              <datalist id="imm-mailboxes">
+                <?php foreach ($mailboxes as $mailbox): ?><option value="<?= $e($mailbox) ?>"><?php endforeach; ?>
+              </datalist>
+              <table class="imm-table">
+                <tr><th>Person</th><th>Also opens</th></tr>
+                <?php foreach ($rows as $row): ?>
+                  <tr>
+                    <td><input type="email" name="person[]" value="<?= $e($row[0]) ?>" list="imm-mailboxes" placeholder="anna@example.com"></td>
+                    <td><input type="text" name="shared[]" value="<?= $e($row[1]) ?>" placeholder="office@example.com, sales@example.com"></td>
+                  </tr>
+                <?php endforeach; ?>
+              </table>
+              <label class="imm-check"><input type="checkbox" name="remove_license" value="1"> Remove the license key</label>
+            <?php else: ?>
+              <p class="imm-hint">Shared mailboxes, where several people open office@ or sales@, need the team edition. Enter its
+                license key (from <a href="https://vectorlens.ai" target="_blank" rel="noopener">vectorlens.ai</a>); it is
+                checked on this server, nothing is sent anywhere.</p>
+              <label>License key <input type="text" name="license_key" value="" spellcheck="false" autocomplete="off"></label>
+            <?php endif; ?>
+            <button type="submit" class="btn">Save</button>
+          </form>
+          <?php if ($status && !empty($status['check'])): ?>
+            <details class="imm-more"><summary>Current access file check</summary><pre><?= $e($status['check']) ?></pre></details>
+          <?php endif; ?>
+        </div>
+      </details>
+    </li>
+
+    <?php $step = $byKey['claude']; ?>
+    <li class="imm-step imm-step-<?= $e($step['state']) ?>" id="step-claude">
+      <details <?= $open('claude') ? 'open' : '' ?>>
+        <summary><?= $header($step) ?></summary>
+        <div class="imm-body">
+          <?php if ($mcp === ''): ?>
+            <p>Set up the connector's address first.</p>
+          <?php else: ?>
+            <p><a class="btn <?= $open('claude') ? 'imm-primary' : '' ?>" href="<?= $e(Modules_ImapMailMcp_Page::claudeUrl($mcp)) ?>" target="_blank" rel="noopener">Add to Claude</a></p>
+            <p class="imm-hint">Opens claude.ai with the connector filled in; it then appears in the Claude desktop and mobile apps
+              too. Each person does this in their own Claude and signs in with their mailbox address and password.</p>
+            <p class="imm-hint">Claude Team or Enterprise: only an owner can add it, once for everyone. Send the owner this link:</p>
+            <div class="imm-copy">
+              <input type="text" readonly value="<?= $e(Modules_ImapMailMcp_Page::claudeUrl($mcp, true)) ?>">
+              <button type="button" class="btn" data-copy>Copy link for the owner</button>
+            </div>
+            <details class="imm-more">
+              <summary>ChatGPT</summary>
+              <ol>
+                <li>ChatGPT → Settings → Apps &amp; Connectors → Advanced settings: turn on Developer mode.</li>
+                <li>Back in Apps &amp; Connectors: Create. Name: <?= $e(Modules_ImapMailMcp_Page::CONNECTOR_NAME) ?>; MCP server URL:
+                  the address below; Authentication: OAuth.</li>
+                <li>Sign in with the mailbox address and its password.</li>
+              </ol>
+              <p class="imm-hint">Custom connectors need ChatGPT Business, Enterprise or Edu, or Pro with Developer mode.</p>
+            </details>
+            <details class="imm-more">
+              <summary>The connector's address</summary>
+              <div class="imm-copy">
+                <input type="text" readonly value="<?= $e($mcp) ?>">
+                <button type="button" class="btn" data-copy>Copy</button>
+              </div>
+            </details>
+          <?php endif; ?>
+        </div>
+      </details>
+    </li>
+
+    <?php $step = $byKey['question']; ?>
+    <li class="imm-step imm-step-<?= $e($step['state']) ?>" id="step-question">
+      <details <?= $open('question') ? 'open' : '' ?>>
+        <summary><?= $header($step) ?></summary>
+        <div class="imm-body">
+          <ul class="imm-questions">
+            <?php foreach (Modules_ImapMailMcp_Page::QUESTIONS as $i => $question): ?>
+              <li><a class="btn <?= $i === 0 && $open('question') ? 'imm-primary' : '' ?>" href="<?= $e(Modules_ImapMailMcp_Page::questionUrl($question)) ?>" target="_blank" rel="noopener"><?= $e($question) ?></a></li>
+            <?php endforeach; ?>
+          </ul>
+        </div>
+      </details>
+    </li>
+  </ol>
+
+  <?php if ($status): ?>
+    <details class="imm-more imm-server">
+      <summary>Server</summary>
+      <table class="imm-table">
+        <tr><td>Connector</td><td><?= $e($status['runtime']) ?>, <?= $e($status['service'] ?: 'not running') ?><?= !empty($status['healthy']) ? ', answers' : '' ?></td></tr>
+        <tr><td>Dovecot</td><td><?= $e($status['dovecot_version']) ?>, master user <?= !empty($status['master_user']) ? 'set up' : 'not set up' ?></td></tr>
+        <tr><td>fail2ban</td><td><?= $e(['on' => 'jail active', 'off' => 'runs, no jail yet', 'missing' => 'not running'][$status['fail2ban']] ?? $status['fail2ban']) ?></td></tr>
+        <tr><td>Connections</td><td><?= $e(count((array) $status['connections'])) ?></td></tr>
+      </table>
+      <p class="imm-hint">Admin commands on the server: <code>sudo imap-mail-mcp connections|pending|revoke &lt;account&gt;|audit</code></p>
+    </details>
+  <?php endif; ?>
+</div>
+<script src="<?= $e($this->baseUrl) ?>app.js"></script>
