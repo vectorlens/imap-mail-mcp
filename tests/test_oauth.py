@@ -117,7 +117,7 @@ async def test_sdk_client_signs_in_and_uses_tools(harness: Harness) -> None:
     ):
         await session.initialize()
         tools = {tool.name: tool for tool in (await session.list_tools()).tools}
-        assert len(tools) == 13
+        assert len(tools) == 14
         assert tools["mail_search"].annotations is not None and tools["mail_search"].annotations.read_only_hint
         assert tools["mail_apply"].annotations is not None and tools["mail_apply"].annotations.destructive_hint
         assert "permanent" not in tools["mail_propose_delete"].input_schema["properties"]

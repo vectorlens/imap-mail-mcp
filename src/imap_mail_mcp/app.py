@@ -41,6 +41,7 @@ from imap_mail_mcp.directory import MailboxDirectory
 from imap_mail_mcp.discovery import ConnectorProber, Discovery, Dns, PublicWeb, SystemDns
 from imap_mail_mcp.edition import ApprovalFlow, Edition, NoApprovals, load_edition
 from imap_mail_mcp.feedback import Feedback
+from imap_mail_mcp.files import UploadDeps
 from imap_mail_mcp.mail import MailServer, MailServerUnavailable, Sessions
 from imap_mail_mcp.net import ConnectionGuard, Lookup, RemoteConnector, system_lookup
 from imap_mail_mcp.oauth import SCOPES, OAuthProvider
@@ -56,6 +57,7 @@ log = logging.getLogger(__name__)
 ACCESS_CHECK_SECONDS = 10
 POOL_SWEEP_SECONDS = 15
 FORGET_UNUSED_SECONDS = 600
+UPLOAD_SWEEP_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -151,11 +153,7 @@ class _Mode:
     mailboxes: RemoteMailboxes | None = None
 
 
-def _local_mode(
-    settings: Settings, local: LocalSettings, store: Store, box: SecretBox, edition: Edition | None
-) -> _Mode:
-    edition = edition or load_edition(local.license_key)
-    log.info("%s", edition.summary)
+def _local_mode(settings: Settings, local: LocalSettings, store: Store, box: SecretBox, edition: Edition) -> _Mode:
     access = AccessFile(
         local.access_file,
         local.domain,
@@ -232,6 +230,9 @@ def build_app(
     store = Store(settings.database)
     box = SecretBox(settings.secret_key)
     client = http or httpx2.AsyncClient()
+    edition = edition or load_edition(settings.license_key)
+    log.info("%s", edition.summary)
+    uploads = edition.uploads(UploadDeps(store, box, settings.public_url, client))
     if settings.local is not None:
         mode = _local_mode(settings, settings.local, store, box, edition)
     else:
@@ -299,6 +300,7 @@ def build_app(
             accounts=accounts,
             # Remote mode stores reports only: mailing them would send from the person's own mailbox.
             feedback=Feedback(store, mode.sender, None if remote else settings.feedback_to),
+            uploads=uploads,
             remote=remote,
         ),
     )
@@ -396,6 +398,13 @@ def build_app(
     if mode.remote_server is not None:
         background.append((POOL_SWEEP_SECONDS, "closing idle mail connections", remote_upkeep()))
 
+    def prune_uploads() -> None:
+        deleted = uploads.prune(time.time())
+        if deleted:
+            log.info("deleted %d uploaded file(s) past their time", deleted)
+
+    background.append((UPLOAD_SWEEP_SECONDS, "deleting uploaded files", prune_uploads))
+
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         try:
@@ -431,6 +440,7 @@ def build_app(
                 _oauth_endpoint(RevocationHandler(oauth, authenticator).handle),
                 methods=["POST", "OPTIONS"],
             ),
+            *uploads.routes(),
             Mount("/", app=mcp_app),
         ],
         lifespan=lifespan,
@@ -440,6 +450,7 @@ def build_app(
     app.state.access = mode.access
     app.state.remote_server = mode.remote_server
     app.state.mailboxes = mode.mailboxes
+    app.state.uploads = uploads
     return app
 
 

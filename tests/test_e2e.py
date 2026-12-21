@@ -209,3 +209,18 @@ async def test_service_memory_is_private_and_attachments_still_read(deployed: ss
         invoice = found["messages"][0]
         pdf = await call_tool(claude, token, "mail_get_attachment", {"message_id": invoice["id"], "part": "2"})
     assert "total due 4,870.25 EUR" in " ".join(item.get("text", "") for item in pdf["content"])
+
+
+async def test_upload_links_reach_the_connector_with_bodies_up_to_26_mb(deployed: ssl.SSLContext) -> None:
+    """The sandbox runs the community edition, so the connector itself answers an upload link with 404: plain text,
+    where nginx's own refusals are HTML."""
+    link = "/upload/" + "a" * 43
+    async with httpx2.AsyncClient(base_url=URL, verify=deployed, headers=somebody(), timeout=60) as client:
+        for method in ("GET", "POST", "DELETE"):
+            path = link + ("/0123456789abcdef" if method == "DELETE" else "")
+            answer = await client.request(method, path, content=b"x" if method == "POST" else None)
+            assert answer.status_code == 404 and "nginx" not in answer.text, method
+        assert (await client.request("PUT", link)).status_code == 403
+        assert (await client.get("/upload/short")).status_code == 404
+        too_big = await client.post(link, content=b"x" * (27 * 1024 * 1024))
+        assert too_big.status_code == 413 and "nginx" in too_big.text

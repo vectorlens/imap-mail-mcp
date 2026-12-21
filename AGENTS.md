@@ -36,7 +36,9 @@ digitalocean/tests/lima.sh            # build, image check, first boot, e2e, upd
 - Tests run against the sandbox with real Dovecot and Postfix; no mocks.
 - `src/imap_mail_mcp/ee/` is the team edition under a commercial license; everything else is AGPL-3.0. The
   community edition must work without `ee/`: core code reaches it only through `edition.load_edition`, and team
-  features (other mailboxes, groups, `"*"`, approvals) go into `ee/`.
+  features (other mailboxes, groups, `"*"`, approvals, files from the computer or the chat) go into `ee/`. The core
+  keeps their interfaces and what the community edition answers (`edition.py`, `files.py`), so the tool list is the
+  same in both editions.
 - Two modes (`MAILMCP_MODE`): `local` (the default; next to the company's Dovecot, master user, access file, team
   edition) and `remote` (a hosted connector for any provider; each sign-in opens only its own mailbox with its own
   login). Local-only settings live in `Settings.local`, which is None in remote mode; keep local mode's behaviour

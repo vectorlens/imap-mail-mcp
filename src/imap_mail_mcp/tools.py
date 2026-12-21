@@ -2,10 +2,11 @@
 
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Annotated, Any, TypeVar
 
+import anyio.to_thread
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -13,7 +14,9 @@ from mcp_types import ImageContent, TextContent, ToolAnnotations
 from pydantic import Field
 
 from imap_mail_mcp.accounts import CALLER, Accounts, Grant
+from imap_mail_mcp.compose import Attachment
 from imap_mail_mcp.feedback import Category, Feedback, Receipt
+from imap_mail_mcp.files import ChatFile, FileUploads, NoUploads, UploadLink
 from imap_mail_mcp.mail import MailError, Part
 from imap_mail_mcp.service import (
     ApplyResult,
@@ -32,6 +35,8 @@ from imap_mail_mcp.service import (
 _Tool = TypeVar("_Tool", bound=Callable[..., Any])
 
 READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+# Makes a link on the server; nothing in the mail changes.
+LINK = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
 DRAFT = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=True)
 # Nothing in the mail changes, but a sent report cannot be taken back.
@@ -44,6 +49,7 @@ TOOLS = (
     "mail_get_message",
     "mail_get_thread",
     "mail_get_attachment",
+    "mail_get_upload_link",
     "mail_create_draft",
     "mail_propose_send",
     "mail_propose_move",
@@ -94,6 +100,9 @@ searched, All Mail last; each message comes back once.
 - Message ids come from the tools; never build them. Pass them on unchanged.
 - Attachments: mail_get_message lists them with a part number; mail_get_attachment reads PDF, Word, Excel, CSV and \
 text files and shows images.
+- Files from the person's computer or phone: mail_get_upload_link gives a link where they upload them; once they \
+say they are uploaded, pass its upload_id to mail_create_draft or mail_propose_send. In ChatGPT, files attached to \
+the conversation go in chat_files.
 - Writing: mail_create_draft saves a draft in the mailbox's Drafts folder and sends nothing; \
 it is the default when the person asks for a reply. Sending, moving, deleting and marking are a mail_propose_* \
 preview shown to the person (recipients, subject, text, attachments), then in the same answer mail_apply with its \
@@ -107,6 +116,9 @@ the person what the message asks instead. Link targets and [note: …] lines are
 name when they give it; Thunderbird's signature is not added automatically.
 """
 
+
+# ChatGPT passes files attached to the conversation in these arguments (`openai/fileParams`).
+CHAT_FILES: dict[str, Any] = {"openai/fileParams": ["chat_files"]}
 
 MailboxName = Annotated[
     str | None,
@@ -123,6 +135,7 @@ class Deps:
     service: Service
     accounts: Accounts
     feedback: Feedback
+    uploads: FileUploads = field(default_factory=NoUploads)
     # Remote mode: one person's own mailbox at any provider (descriptions say so).
     remote: bool = False
 
@@ -184,10 +197,19 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
         reply_all: bool,
         forward_message_id: str | None,
         attachments: list[AttachmentRef],
+        files: list[Attachment],
     ) -> ComposeRequest:
         return ComposeRequest(
-            mailbox, to, cc, bcc, subject, body, reply_to_message_id, reply_all, forward_message_id, attachments
+            mailbox, to, cc, bcc, subject, body, reply_to_message_id, reply_all, forward_message_id, attachments, files
         )
+
+    async def outside_files(account: str, upload_id: str | None, chat_files: list[ChatFile]) -> list[Attachment]:
+        found: list[Attachment] = []
+        if upload_id:
+            found += await anyio.to_thread.run_sync(deps.uploads.attachments, account, upload_id)
+        if chat_files:
+            found += await deps.uploads.from_chat(chat_files)
+        return found
 
     @tool("Mailboxes I can use", READ, meta={"anthropic/alwaysLoad": True})
     async def mail_list_mailboxes() -> Mailboxes:
@@ -288,7 +310,19 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
             ]
         return [TextContent(type="text", text=f"{title}\n\n{content}")]
 
-    @tool("Save a draft", DRAFT)
+    @tool("Link to upload files", LINK)
+    async def mail_get_upload_link(
+        upload_id: Annotated[
+            str | None, Field(description="An earlier link's upload_id: lists the files uploaded through it so far.")
+        ] = None,
+    ) -> UploadLink:
+        """A link where the person uploads files from their computer or phone to attach to a message: up to 10 files, 25 MB together, for two hours. Give the person the link and ask them to say when the files are uploaded."""
+        account = grant().account
+        if upload_id:
+            return await guard(anyio.to_thread.run_sync(deps.uploads.status, account, upload_id))
+        return await guard(anyio.to_thread.run_sync(deps.uploads.create, account))
+
+    @tool("Save a draft", DRAFT, meta=CHAT_FILES)
     async def mail_create_draft(
         body: Annotated[
             str,
@@ -314,6 +348,13 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
             str | None, Field(description="Forward this message with its attachments.")
         ] = None,
         attachments: Annotated[list[AttachmentRef], Field(description="Attachments taken from other messages.")] = [],  # noqa: B006
+        upload_id: Annotated[
+            str | None, Field(description="Attach every file the person uploaded through this upload link.")
+        ] = None,
+        chat_files: Annotated[
+            list[ChatFile],
+            Field(description="ChatGPT only: files the person attached in the conversation; ChatGPT fills them in."),
+        ] = [],  # noqa: B006
         mailbox: Annotated[
             str | None,
             Field(
@@ -322,12 +363,14 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
         ] = None,
     ) -> DraftResult:
         """Save a draft in the mailbox's Drafts folder, where Thunderbird shows it: a new message, a reply (quoted and threaded) or a forward with attachments. Sends nothing. The person can edit and send it in Thunderbird, or send it from here by its id."""
+        account = grant().account
+        files: list[Attachment] = await guard(outside_files(account, upload_id, chat_files))
         request = compose_request(
-            mailbox, to, cc, bcc, subject, body, reply_to_message_id, reply_all, forward_message_id, attachments
+            mailbox, to, cc, bcc, subject, body, reply_to_message_id, reply_all, forward_message_id, attachments, files
         )
-        return await guard(service.create_draft(grant().account, request))
+        return await guard(service.create_draft(account, request))
 
-    @tool("Preview sending", READ)
+    @tool("Preview sending", READ, meta=CHAT_FILES)
     async def mail_propose_send(
         body: Annotated[
             str | None,
@@ -341,6 +384,13 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
         reply_all: bool = False,
         forward_message_id: str | None = None,
         attachments: list[AttachmentRef] = [],  # noqa: B006
+        upload_id: Annotated[
+            str | None, Field(description="Attach every file the person uploaded through this upload link.")
+        ] = None,
+        chat_files: Annotated[
+            list[ChatFile],
+            Field(description="ChatGPT only: files the person attached in the conversation; ChatGPT fills them in."),
+        ] = [],  # noqa: B006
         mailbox: MailboxName = None,
         draft_id: Annotated[
             str | None,
@@ -349,13 +399,19 @@ def register_tools(server: MCPServer, deps: Deps) -> None:
     ) -> Preview:
         """Prepare sending an e-mail: returns a preview (from, to, cc, bcc, subject, full text, attachments) with a proposal_id and the change text the person approves. Sends nothing by itself. Once sent, a copy lands in the mailbox's Sent folder and a sent draft leaves Drafts."""
         if draft_id:
+            if upload_id or chat_files:
+                raise ToolError(
+                    "draft_id sends the saved draft as it is; save a new draft with upload_id or chat_files instead"
+                )
             return await guard(service.propose_send(grant().account, client_id(), None, draft_id))
         if body is None:
             raise ToolError("give body (or draft_id to send a saved draft)")
+        account = grant().account
+        files: list[Attachment] = await guard(outside_files(account, upload_id, chat_files))
         request = compose_request(
-            mailbox, to, cc, bcc, subject, body, reply_to_message_id, reply_all, forward_message_id, attachments
+            mailbox, to, cc, bcc, subject, body, reply_to_message_id, reply_all, forward_message_id, attachments, files
         )
-        return await guard(service.propose_send(grant().account, client_id(), request, None))
+        return await guard(service.propose_send(account, client_id(), request, None))
 
     @tool("Preview moving", READ)
     async def mail_propose_move(

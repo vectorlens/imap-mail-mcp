@@ -1,4 +1,4 @@
-"""Random tokens, their stored hashes, and encryption of mailbox passwords at rest."""
+"""Random tokens, their stored hashes, and encryption of mailbox passwords and uploaded files at rest."""
 
 import base64
 import hashlib
@@ -18,7 +18,7 @@ def token_hash(token: str) -> str:
 
 
 class SecretBox:
-    """AES-GCM with a key derived from the service secret; a leaked database alone does not reveal passwords."""
+    """AES-GCM with a key derived from the service secret; a leaked database alone does not reveal passwords or files."""
 
     def __init__(self, secret: str):
         self._key = hashlib.sha256(b"imap-mail-mcp/passwords:" + secret.encode()).digest()
@@ -32,6 +32,13 @@ class SecretBox:
     def decrypt(self, token: str) -> str:
         raw = base64.urlsafe_b64decode(token.encode())
         return AESGCM(self._key).decrypt(raw[:12], raw[12:], None).decode()
+
+    def seal(self, data: bytes | bytearray) -> bytes:
+        nonce = os.urandom(12)
+        return nonce + AESGCM(self._key).encrypt(nonce, data, None)
+
+    def unseal(self, sealed: bytes) -> bytes:
+        return AESGCM(self._key).decrypt(sealed[:12], sealed[12:], None)
 
     def sign(self, value: str) -> str:
         return hmac.new(self._mac, value.encode(), hashlib.sha256).hexdigest()

@@ -12,7 +12,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from email import message_from_bytes
 from email.headerregistry import Address
@@ -254,6 +254,8 @@ class ComposeRequest:
     reply_all: bool
     forward_message_id: str | None
     attachments: list[AttachmentRef]
+    # Files from outside the mailbox: uploaded through a link or attached in the chat (imap_mail_mcp.files).
+    files: list[compose.Attachment] = field(default_factory=list)
 
 
 # --- helpers -------------------------------------------------------------------------------------------------
@@ -627,6 +629,7 @@ class Service:
             with session_for(attached.mailbox) as session:
                 found, data = session.part(attached, item.part, OUTGOING_ATTACHMENT_LIMIT)
             files.append(compose.Attachment(found.filename or f"attachment-{item.part}", found.mime, data))
+        files.extend(request.files)
         if sum(len(item.data) for item in files) > OUTGOING_ATTACHMENT_LIMIT:
             raise MailError(f"the attachments together exceed {OUTGOING_ATTACHMENT_LIMIT // 1_000_000} MB")
         if subject is None:

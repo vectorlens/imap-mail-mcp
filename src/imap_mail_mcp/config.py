@@ -62,8 +62,6 @@ class LocalSettings:
     # mail from someone else's Claude.
     require_approval: bool = True
     approver: str | None = None
-    # A key for the team edition (imap_mail_mcp.ee); without one the community edition runs.
-    license_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +73,9 @@ class Settings:
     # None in remote mode.
     local: LocalSettings | None
     tls_verify: bool = True
+    # A key for the team edition (imap_mail_mcp.ee); without one the community edition runs. Remote mode uses only
+    # its file uploads: every account there opens only its own mailbox.
+    license_key: str | None = None
     # Remote mode, tests and sandboxes only: lets the connector reach mail servers on non-public addresses.
     remote_allow_private: bool = False
     redirect_hosts: tuple[str, ...] = DEFAULT_REDIRECT_HOSTS
@@ -181,7 +182,6 @@ def _local() -> LocalSettings:
         access_file=Path(os.environ.get("MAILMCP_ACCESS_FILE", "/etc/imap-mail-mcp/access.toml")),
         mailbox_db=Path(mailbox_db) if mailbox_db else None,
         require_approval=os.environ.get("MAILMCP_REQUIRE_APPROVAL", "1") != "0",
-        license_key=os.environ.get("MAILMCP_LICENSE_KEY", "").strip() or None,
         approver=(os.environ.get("MAILMCP_APPROVER") or os.environ.get("MAILMCP_FEEDBACK_TO") or "").strip() or None,
     )
 
@@ -191,8 +191,6 @@ def load_settings() -> Settings:
     secret = _required("MAILMCP_SECRET_KEY")
     if len(secret) < 32:
         raise ConfigError("MAILMCP_SECRET_KEY needs at least 32 characters")
-    if mode == "remote" and os.environ.get("MAILMCP_LICENSE_KEY", "").strip():
-        log.info("remote mode: MAILMCP_LICENSE_KEY is ignored (every account opens only its own mailbox)")
     return Settings(
         public_url=_required("MAILMCP_PUBLIC_URL").rstrip("/"),
         secret_key=secret,
@@ -200,6 +198,7 @@ def load_settings() -> Settings:
         feedback_to=os.environ.get("MAILMCP_FEEDBACK_TO", "").strip() or None,
         local=_local() if mode == "local" else None,
         tls_verify=os.environ.get("MAILMCP_TLS_VERIFY", "1") != "0",
+        license_key=os.environ.get("MAILMCP_LICENSE_KEY", "").strip() or None,
         remote_allow_private=os.environ.get("MAILMCP_REMOTE_ALLOW_PRIVATE", "0") == "1",
         send_per_hour=int(os.environ.get("MAILMCP_SEND_PER_HOUR", "30")),
         send_per_day=int(os.environ.get("MAILMCP_SEND_PER_DAY", "200")),

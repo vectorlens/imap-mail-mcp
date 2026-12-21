@@ -2,8 +2,8 @@ Your server's mailboxes in Claude and ChatGPT.
 
 IMAP Mail MCP connects the mailboxes hosted on this Plesk server to AI assistants. Each person adds the connector in
 their own Claude (or ChatGPT) and signs in with their mailbox address and its password. The assistant can then search
-and read their mail, extract text from attachments, prepare drafts and replies, and send, move or delete messages after
-the person confirms each change.
+and read their mail, extract text from attachments, prepare drafts and replies with files from the person's computer or
+phone, and send, move or delete messages after the person confirms each change.
 
 **Set up on one page**
 
@@ -24,7 +24,8 @@ the person confirms each change.
 
 **Editions**
 
-The community edition (AGPL-3.0) gives every person their own mailbox, with all tools. The team edition adds shared
-mailboxes (office@, sales@) with approval of new connections, enabled with a license key that is checked offline.
+The community edition (AGPL-3.0) gives every person their own mailbox. The team edition adds shared mailboxes
+(office@, sales@) with approval of new connections, and files from the person's computer or phone attached to
+messages; it is enabled with a license key that is checked offline.
 
 Requirements: Plesk Obsidian on Linux (x86_64) with Dovecot. Courier-IMAP is not supported.
