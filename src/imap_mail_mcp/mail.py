@@ -13,10 +13,12 @@ import email.policy
 import imaplib
 import logging
 import quopri
+import random
 import re
 import ssl
 import threading
-from collections.abc import Iterator, Sequence
+import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -26,7 +28,7 @@ from typing import Any, Protocol
 from urllib.parse import unquote_to_bytes
 
 from imapclient import IMAPClient, literal
-from imapclient.exceptions import IMAPClientError, LoginError
+from imapclient.exceptions import IMAPClientError
 
 from imap_mail_mcp.config import LocalSettings
 from imap_mail_mcp.text import clean, decode_text, html_to_text, says_more
@@ -705,27 +707,29 @@ class MailServer:
 
     def verify_password(self, address: str, password: str) -> bool:
         """True when Dovecot accepts the password; False when it refuses; raises when it cannot be asked."""
-        client = self._connect(CONNECT_TIMEOUT)
         try:
-            client.login(address, password)
-        except LoginError:
+            client = imap_sign_in(lambda: self._connect(CONNECT_TIMEOUT), address, password, self._local.imap.host)
+        except imaplib.IMAP4.error:
             return False
-        except (OSError, IMAPClientError) as error:
+        except OSError as error:
             raise MailServerUnavailable(f"the mail server does not answer: {error}") from error
-        finally:
-            close_quietly(client)
+        close_quietly(client)
         return True
 
     @contextmanager
     def session(self, mailbox: str, timeout: float = COMMAND_TIMEOUT) -> Iterator[MailSession]:
         limit = self._limit(mailbox)
         with limit:
-            client = self._connect(timeout)
+            master = f"{mailbox}*{self._local.master_user}"
             try:
-                try:
-                    client.login(f"{mailbox}*{self._local.master_user}", self._local.master_password)
-                except LoginError as error:
-                    raise MailError(f"the mailbox {mailbox} cannot be opened (does it exist?)") from error
+                client = imap_sign_in(
+                    lambda: self._connect(timeout), master, self._local.master_password, self._local.imap.host
+                )
+            except imaplib.IMAP4.error as error:
+                raise MailError(f"the mailbox {mailbox} cannot be opened (does it exist?)") from error
+            except OSError as error:
+                raise MailServerUnavailable(f"the mail server does not answer: {error}") from error
+            try:
                 yield MailSession(client, mailbox)
             except TimeoutError as error:
                 raise MailError("the mail server took too long; narrow the search (dates, folder, sender)") from error
@@ -737,6 +741,47 @@ class MailServer:
     def _limit(self, mailbox: str) -> threading.BoundedSemaphore:
         with self._lock:
             return self._limits.setdefault(mailbox, threading.BoundedSemaphore(PER_MAILBOX_SESSIONS))
+
+
+# Servers drop a sign-in now and then, more often after many logins in a row. One more try, on a new connection,
+# follows such a drop after a short pause; a drop that came only after a slow start is reported at once, so two slow
+# tries never add up beyond the AI app's wait for a tool call.
+RETRY_PAUSE = (0.5, 1.5)
+QUICK_DROP = 10.0
+IMAP_DROPPED = (imaplib.IMAP4.abort, ConnectionError, ssl.SSLEOFError)
+
+
+def retry_dropped_sign_in[T](sign_in: Callable[[], T], dropped: tuple[type[BaseException], ...], server: str) -> T:
+    """sign_in(), once more when it fails with one of `dropped`. Raises MailServerUnavailable for a second drop."""
+    started = time.monotonic()
+    try:
+        return sign_in()
+    except dropped as error:
+        if time.monotonic() - started > QUICK_DROP:
+            raise MailServerUnavailable(f"the connection to {server} broke during sign-in ({error})") from error
+        log.info("the connection to %s broke during sign-in (%s); trying once more", server, error)
+    time.sleep(random.uniform(*RETRY_PAUSE))
+    try:
+        return sign_in()
+    except dropped as error:
+        raise MailServerUnavailable(f"the connection to {server} broke during sign-in ({error})") from error
+
+
+def imap_sign_in(connect: Callable[[], IMAPClient], username: str, password: str, server: str) -> IMAPClient:
+    """A client from connect(), logged in. A refusal raises imaplib.IMAP4.error and a timeout OSError, both from the
+    first try; a dropped connection is tried once more (retry_dropped_sign_in)."""
+
+    def sign_in() -> IMAPClient:
+        client = connect()
+        try:
+            # imaplib's own login keeps a dropped connection (abort) apart from a refusal; imapclient's wraps both.
+            client._imap.login(username, password)
+        except BaseException:
+            close_quietly(client)
+            raise
+        return client
+
+    return retry_dropped_sign_in(sign_in, IMAP_DROPPED, server)
 
 
 def close_quietly(client: IMAPClient) -> None:

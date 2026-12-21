@@ -32,10 +32,17 @@ import anyio.to_thread
 from imapclient.exceptions import IMAPClientError
 
 from imap_mail_mcp.accounts import CALLER, WIPED, Accounts, Grant, domain_of, printable
-from imap_mail_mcp.compose import SmtpLogin
+from imap_mail_mcp.compose import SmtpLogin, close_smtp, smtp_sign_in
 from imap_mail_mcp.config import Endpoint
 from imap_mail_mcp.discovery import UNSUPPORTED, Discovered, Discovery, Provider, provider_of
-from imap_mail_mcp.mail import COMMAND_TIMEOUT, MailError, MailServerUnavailable, MailSession, close_quietly
+from imap_mail_mcp.mail import (
+    COMMAND_TIMEOUT,
+    MailError,
+    MailServerUnavailable,
+    MailSession,
+    close_quietly,
+    imap_sign_in,
+)
 from imap_mail_mcp.net import REMOTE_PORTS, EndpointError, Kind, MailboxLogin, RemoteConnector, remote_endpoint
 from imap_mail_mcp.store import Store
 
@@ -188,17 +195,11 @@ class RemoteMailServer:
     def login(self, login: MailboxLogin, password: str) -> Any:
         """A logged-in IMAPClient. Raises LoginRefused when the password does not work, MailServerUnavailable when
         the server cannot be asked now, EndpointError for a server the connector does not connect to."""
-        client = self._connector.imap(login.imap, LOGIN_TIMEOUT)
         try:
-            # imaplib's own login keeps a dropped connection (abort) apart from a refusal; imapclient's wraps both.
-            client._imap.login(login.username, password)
-        except imaplib.IMAP4.abort as error:
-            close_quietly(client)
-            raise MailServerUnavailable(
-                f"the connection to {login.imap.host} broke during sign-in ({error})"
-            ) from error
+            client = imap_sign_in(
+                lambda: self._connector.imap(login.imap, LOGIN_TIMEOUT), login.username, password, login.imap.host
+            )
         except imaplib.IMAP4.error as error:
-            close_quietly(client)
             text = _text(error)
             code = response_code(text)
             if code in TEMPORARY_CODES:
@@ -208,10 +209,8 @@ class RemoteMailServer:
                 ) from error
             raise LoginRefused(code, text) from error
         except UnicodeError as error:
-            close_quietly(client)
             raise LoginRefused("", "the password has characters the server does not accept") from error
         except OSError as error:
-            close_quietly(client)
             raise MailServerUnavailable(
                 f"the connection to {login.imap.host} broke during sign-in ({error})"
             ) from error
@@ -624,9 +623,10 @@ class RemoteSignIn:
     def _check_smtp(self, login: MailboxLogin, password: str) -> str | None:
         """The SMTP server's refusal of the login, or None when it accepts it. Raises MailError when it cannot be
         asked."""
-        client = self._connector.smtp(login.smtp, LOGIN_TIMEOUT)
         try:
-            client.login(login.username, password)
+            client = smtp_sign_in(
+                lambda: self._connector.smtp(login.smtp, LOGIN_TIMEOUT), login.username, password, login.smtp.host
+            )
         except smtplib.SMTPAuthenticationError as error:
             reply = error.smtp_error
             return reply.decode("utf-8", "replace") if isinstance(reply, bytes) else str(reply)
@@ -634,11 +634,7 @@ class RemoteSignIn:
             raise MailError("the SMTP server offers no sign-in") from error
         except (OSError, smtplib.SMTPException, ssl.SSLError) as error:
             raise MailServerUnavailable(str(error)) from error
-        finally:
-            try:
-                client.quit()
-            except (OSError, smtplib.SMTPException):
-                client.close()
+        close_smtp(client)
         return None
 
 

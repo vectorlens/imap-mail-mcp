@@ -1,9 +1,9 @@
 """Building outgoing messages the way Thunderbird writes them: replies quote below an attribution line,
 forwards carry the original header block and attachments."""
 
-import contextlib
 import re
 import smtplib
+import ssl
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -13,7 +13,7 @@ from email.utils import format_datetime, getaddresses, make_msgid, parseaddr
 
 from imap_mail_mcp.accounts import Grant, shown_zone
 from imap_mail_mcp.config import Endpoint
-from imap_mail_mcp.mail import MailError, MailServerUnavailable, Message, tls_context
+from imap_mail_mcp.mail import MailError, MailServerUnavailable, Message, retry_dropped_sign_in, tls_context
 
 _ADDRESS = re.compile(r"^[^@\s<>()\[\],;:\"]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 MAX_RECIPIENTS = 50
@@ -234,17 +234,9 @@ class Sender:
 
     def send(self, login: SmtpLogin, password: str, envelope_from: str, recipients: list[str], raw: bytes) -> list[str]:
         """Sends; returns the recipients the server refused while accepting the others (the message is out)."""
+        client = self._signed_in(login, password)
         try:
-            client = self._open(login.endpoint, SEND_TIMEOUT)
-        except MailError:
-            raise
-        except (OSError, smtplib.SMTPException) as error:
-            raise MailServerUnavailable(f"the mail server (SMTP) does not answer: {error}") from error
-        try:
-            client.login(login.username, password)
             refused = client.sendmail(envelope_from, recipients, raw)
-        except smtplib.SMTPAuthenticationError as error:
-            raise MailError("the mail server refused the sign-in for sending; connect the connector again") from error
         except smtplib.SMTPRecipientsRefused as error:
             details = ", ".join(
                 f"{address} ({code} {_text(text)})" for address, (code, text) in error.recipients.items()
@@ -257,9 +249,51 @@ class Sender:
         except (TimeoutError, OSError, smtplib.SMTPException) as error:
             raise MailServerUnavailable(f"sending failed: {error}") from error
         finally:
-            with contextlib.suppress(OSError, smtplib.SMTPException):
-                client.quit()
+            close_smtp(client)
         return [f"{address} ({code} {_text(text)})" for address, (code, text) in refused.items()]
+
+    def _signed_in(self, login: SmtpLogin, password: str) -> smtplib.SMTP:
+        """Only the sign-in is tried again after a drop: nothing has been sent yet."""
+
+        def connect() -> smtplib.SMTP:
+            try:
+                return self._open(login.endpoint, SEND_TIMEOUT)
+            except MailError:
+                raise
+            except (OSError, smtplib.SMTPException) as error:
+                raise MailServerUnavailable(f"the mail server (SMTP) does not answer: {error}") from error
+
+        try:
+            return smtp_sign_in(connect, login.username, password, login.endpoint.host)
+        except smtplib.SMTPAuthenticationError as error:
+            raise MailError("the mail server refused the sign-in for sending; connect the connector again") from error
+        except (OSError, smtplib.SMTPException) as error:
+            raise MailServerUnavailable(f"sending failed: {error}") from error
+
+
+SMTP_DROPPED = (smtplib.SMTPServerDisconnected, ConnectionError, ssl.SSLEOFError)
+
+
+def smtp_sign_in(connect: Callable[[], smtplib.SMTP], username: str, password: str, server: str) -> smtplib.SMTP:
+    """A client from connect(), logged in; a dropped connection is tried once more (retry_dropped_sign_in)."""
+
+    def sign_in() -> smtplib.SMTP:
+        client = connect()
+        try:
+            client.login(username, password)
+        except BaseException:
+            close_smtp(client)
+            raise
+        return client
+
+    return retry_dropped_sign_in(sign_in, SMTP_DROPPED, server)
+
+
+def close_smtp(client: smtplib.SMTP) -> None:
+    try:
+        client.quit()
+    except (OSError, smtplib.SMTPException):
+        client.close()
 
 
 def _text(value: bytes | str) -> str:
