@@ -127,8 +127,14 @@ def clean_type(raw: str | None, name: str) -> str:
     return mimetypes.guess_type(name)[0] or "application/octet-stream"
 
 
+TOO_MANY = f"At most {FILES_PER_LINK} files per link. Remove one to add another."
+
+
 def _megabytes(size: int) -> str:
     return f"{size / 1_000_000:.0f} MB"
+
+
+TOO_BIG = f"The files together may not exceed {_megabytes(BYTES_PER_LINK)}."
 
 
 class Uploads:
@@ -364,7 +370,7 @@ class Uploads:
                 async for chunk in request.stream():
                     data += chunk
                     if len(data) > limit:
-                        raise Refused(413, f"The files together may not exceed {_megabytes(BYTES_PER_LINK)}.")
+                        raise Refused(413, TOO_BIG)
             if declared is not None and len(data) != declared:
                 raise Refused(400, "The upload was cut short. Try again.")
             if not data:
@@ -387,9 +393,9 @@ class Uploads:
         everyone = self._store.one("select coalesce(sum(size), 0) as bytes from upload_files")
         assert link is not None and mine is not None and everyone is not None
         if link["n"] >= FILES_PER_LINK:
-            raise Refused(409, f"At most {FILES_PER_LINK} files per link. Remove one to add another.")
+            raise Refused(409, TOO_MANY)
         if link["bytes"] + size > BYTES_PER_LINK:
-            raise Refused(413, f"The files together may not exceed {_megabytes(BYTES_PER_LINK)}.")
+            raise Refused(413, TOO_BIG)
         if mine["bytes"] + size > BYTES_PER_ACCOUNT:
             raise Refused(413, "Too many files are waiting from this mailbox. Try again tomorrow.")
         if everyone["bytes"] + size > BYTES_IN_ALL:
@@ -408,7 +414,13 @@ class Uploads:
             )
 
     def _page(self, link: Link) -> str:
-        files = json.dumps(self._listing(link.id)["files"]).replace("<", "\\u003c")
+        # The page checks the limits before sending: a browser whose upload is refused mid-body sees only a broken
+        # connection, not the refusal.
+        initial = {
+            **self._listing(link.id),
+            "limits": {"files": FILES_PER_LINK, "bytes": BYTES_PER_LINK, "too_many": TOO_MANY, "too_big": TOO_BIG},
+        }
+        files = json.dumps(initial).replace("<", "\\u003c")
         until = datetime.fromtimestamp(link.open_until, shown_zone()).isoformat(timespec="minutes")
         body = f"""<section class="account-login upload">
 <h1>Upload files</h1>
@@ -477,7 +489,8 @@ if(time){const d=new Date(time.dateTime);if(!isNaN(d))time.textContent=d.toLocal
 const size=n=>n<1e6?Math.max(1,Math.round(n/1e3))+' KB':(n/1e6).toFixed(1)+' MB';
 function row(name,extra){const li=document.createElement('li');const n=document.createElement('span');n.className='name';
 n.textContent=name;li.append(n,extra);return li;}
-function render(files){list.replaceChildren(...files.map(f=>{const s=document.createElement('span');s.className='size';
+const initial=JSON.parse(document.getElementById('initial').textContent),limits=initial.limits;let current=[];
+function render(files){current=files;list.replaceChildren(...files.map(f=>{const s=document.createElement('span');s.className='size';
 s.textContent=size(f.size);const li=row(f.name,s);const b=document.createElement('button');b.type='button';
 b.className='text-button';b.textContent='Remove';b.setAttribute('aria-label','Remove '+f.name);b.onclick=()=>remove(f.id);
 li.append(b);return li;}));done.hidden=!files.length;}
@@ -493,11 +506,14 @@ x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch(e){}li.remove();
 if(x.status===200)render(d.files);else fail(d.error||('Upload failed ('+x.status+'). Try again.'));resolve();};
 x.onerror=()=>{li.remove();fail('The upload did not go through. Check the connection and try again.');resolve();};
 x.send(file);});}
-async function handle(files){error.hidden=true;for(const f of files)await send(f);pick.value='';}
+function fits(file){const used=current.reduce((n,f)=>n+f.size,0);
+if(current.length>=limits.files){fail(limits.too_many);return false;}
+if(used+file.size>limits.bytes){fail(limits.too_big);return false;}return true;}
+async function handle(files){error.hidden=true;for(const f of files){if(!fits(f))break;await send(f);}pick.value='';}
 pick.addEventListener('change',()=>handle([...pick.files]));
 for(const t of ['dragenter','dragover'])drop.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over');});
 for(const t of ['dragleave','drop'])drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over');});
 drop.addEventListener('drop',e=>handle([...e.dataTransfer.files]));
-render(JSON.parse(document.getElementById('initial').textContent));
+render(initial.files);
 })();
 """
