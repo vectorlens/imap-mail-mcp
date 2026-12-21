@@ -130,8 +130,8 @@ connector takes files two ways:
   `upload_id` to `mail_create_draft` or `mail_propose_send`. Only the account that asked for the link can attach its
   files. They are stored encrypted with `MAILMCP_SECRET_KEY` and deleted 24 hours after the link was made.
 - **ChatGPT:** `mail_create_draft` and `mail_propose_send` declare `chat_files` as file parameters
-  (`openai/fileParams`), so ChatGPT passes files attached to the conversation as temporary download links. The
-  connector downloads them only from OpenAI's file hosts.
+  (`openai/fileParams`), the way ChatGPT apps receive files attached to the conversation: as temporary download
+  links. The connector downloads them only from OpenAI's file hosts.
 
 Behind nginx, `/upload/<token>` must reach the connector from browsers with bodies up to 26 MB
 (`deploy/nginx/vhost_nginx.conf` and the Plesk extension do this). In the community edition the assistant is told
