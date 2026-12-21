@@ -74,13 +74,14 @@ def check(path: Path | None, edition: Edition | None = None) -> int:
     except ConfigError as error:
         print(f"ERROR: {error}")
         return 1
+    edition = edition or load_edition(os.environ.get("MAILMCP_LICENSE_KEY", "").strip() or None)
     if mode == "remote":
         print(
             "OK: remote mode (MAILMCP_MODE=remote). The access file is not used: every account opens only its own "
             "mailbox, signed in with its own password."
         )
+        print(f"  {edition.summary}")
         return 0
-    edition = edition or load_edition(os.environ.get("MAILMCP_LICENSE_KEY", "").strip() or None)
     try:
         domain = domain_from_env()
     except ConfigError:

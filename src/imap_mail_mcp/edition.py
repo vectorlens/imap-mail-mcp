@@ -1,6 +1,7 @@
 """Which edition runs. The community edition is this repository's AGPL code: every account opens only its own
 mailbox. The team edition (imap_mail_mcp.ee, under its own commercial license) adds other mailboxes, groups and
-"*", with an administrator's approval for such connections, and runs only with a valid license key."""
+"*", with an administrator's approval for such connections, and files from the person's computer or the chat
+attached to messages; it runs only with a valid license key."""
 
 import logging
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from imap_mail_mcp.access import Parser, parse_own
 from imap_mail_mcp.accounts import Accounts, Connection, Grant
 from imap_mail_mcp.compose import Sender
 from imap_mail_mcp.crypto import SecretBox
+from imap_mail_mcp.files import FileUploads, NoUploads, UploadDeps
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +40,13 @@ def _no_approvals(accounts: Accounts, box: SecretBox, sender: Sender, approver: 
     return NoApprovals()
 
 
+UploadsFactory = Callable[[UploadDeps], FileUploads]
+
+
+def _no_uploads(deps: UploadDeps) -> FileUploads:
+    return NoUploads()
+
+
 @dataclass(frozen=True)
 class Edition:
     name: str
@@ -47,6 +56,7 @@ class Edition:
     summary: str
     # When the edition's access rules change by themselves (the license's end), as a timestamp.
     valid_until: float | None = None
+    uploads: UploadsFactory = _no_uploads
 
 
 COMMUNITY = Edition(

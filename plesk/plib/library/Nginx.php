@@ -5,7 +5,7 @@
  * What the internet reaches:
  *   the AI clients' servers only (Claude's and ChatGPT's outbound addresses): /mcp, /token, /register, /revoke
  *   browsers, at most 30 requests a minute per address: /, /authorize, /sign-in, /sign-in/cancel, /approve, the font
- *     and the OAuth discovery documents
+ *     and the OAuth discovery documents; /upload/<token> (files to attach, team edition) with bodies up to 26 MB
  *   everything else, Plesk's web statistics and /health included: 404
  *   plain HTTP: a redirect to HTTPS
  * Let's Encrypt's /.well-known/acme-challenge/ stays with Plesk's own locations.
@@ -66,6 +66,18 @@ $proxy
 $proxy
         proxy_read_timeout 60s;
         client_max_body_size 64k;
+    }
+
+    location ~ "^/upload/[A-Za-z0-9_-]{43}(/[0-9a-f]{16})?$" {
+        if (\$scheme != https) { return 301 https://\$host\$request_uri; }
+        limit_except GET POST DELETE { deny all; }
+        limit_req zone=imap_mail_mcp_browser burst=30 nodelay;
+        limit_req_status 429;
+$proxy
+        proxy_request_buffering off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+        client_max_body_size 26m;
     }
 
     # Plesk's own locations (web statistics and the like) are prefix or later regex ones: this one wins over them.

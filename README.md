@@ -2,8 +2,8 @@
 
 **Email MCP server for Claude and ChatGPT: connect any IMAP mailbox.** Ask about your mail in plain words: what
 needs an answer this week, which invoices came in last month, what a thread decided. IMAP Mail finds messages, reads
-whole threads and attachments (PDF, Word, Excel), saves reply drafts in your mailbox, and sends, moves, deletes or
-marks mail only after you approve a preview. It works with mailboxes at hosting companies, on cPanel and Plesk
+whole threads and attachments (PDF, Word, Excel), saves reply drafts in your mailbox with files from your computer
+or phone, and sends, moves, deletes or marks mail only after you approve a preview. It works with mailboxes at hosting companies, on cPanel and Plesk
 servers, iCloud, Yahoo, Gmail and Google Workspace (with an app password) and most other IMAP/SMTP providers.
 
 Three ways to use it:
@@ -33,6 +33,8 @@ and opens mailboxes through a Dovecot master user that only works from the serve
 - Tools: list mailboxes and folders, search (sender, recipient, subject, headers, body text, dates, flags,
   attachments; one mailbox, several or all), read messages and threads, extract text from attachments (PDF, Word,
   Excel, CSV, HTML, forwarded mail; images as images), save drafts, and propose send, move, delete and mark actions.
+  Drafts and messages take attachments from other messages and, in the team edition, files from outside the mailbox
+  ([Files from the computer or the chat](#files-from-the-computer-or-the-chat)).
   Every change is a preview and then `mail_apply` with the preview's change text, which the person reads and
   approves in their AI app's own approval window; the server applies only that exact text. Reading never marks
   mail as read.
@@ -94,9 +96,11 @@ Fastmail and Gmail with an app password and so on), much like adding an account 
   and any other `name.html` at `/name`, with `__PUBLIC_HOST__` replaced by the instance's host. A `privacy.html` and
   a `terms.html` are named in the OAuth metadata, which directories read. Local mode keeps a bare root.
 - Retention: a message waiting to be sent leaves its preview once sent or expired, and the preview keeps no text;
-  previews, the audit log and closed connections are deleted after 30 days, reports after a year.
+  previews, the audit log and closed connections are deleted after 30 days, reports after a year; uploaded files 24
+  hours after their upload link was made.
 - A connection opens only that one mailbox, always with the person's own login. There is no master user, access
-  file, mailbox list, approval or team edition (`MAILMCP_LICENSE_KEY` is ignored), and no fixed mail server.
+  file, mailbox list or approval, and no fixed mail server; a team edition key (`MAILMCP_LICENSE_KEY`) adds only
+  files from the computer or the chat.
 - Stored, in the service's SQLite file: per mailbox the address, login name and IMAP and SMTP servers; per connection
   the password it signed in with (encrypted with `MAILMCP_SECRET_KEY`), so Claude and ChatGPT can each use their own
   app password; server settings found for a domain (for a day; never settings a person typed in). Mail is not
@@ -115,15 +119,35 @@ Fastmail and Gmail with an app password and so on), much like adding an account 
 - `mail_send_feedback` reports are stored only (`imap-mail-mcp feedback` lists them) and not mailed, since they would
   go out from the person's own mailbox; `MAILMCP_FEEDBACK_TO` is not used.
 
+## Files from the computer or the chat
+
+Team edition, in both modes. AI apps do not hand a file from the conversation to a custom connector, so the
+connector takes files two ways:
+
+- **Upload link** (any AI app): `mail_get_upload_link` gives the assistant a link to `/upload/<token>`, which it
+  shows in the conversation. The person drops files there from their computer or phone (up to 10 files, 25 MB
+  together; the link takes uploads for two hours), says they are uploaded, and the assistant attaches them with
+  `upload_id` to `mail_create_draft` or `mail_propose_send`. Only the account that asked for the link can attach its
+  files. They are stored encrypted with `MAILMCP_SECRET_KEY` and deleted 24 hours after the link was made.
+- **ChatGPT:** `mail_create_draft` and `mail_propose_send` declare `chat_files` as file parameters
+  (`openai/fileParams`), so ChatGPT passes files attached to the conversation as temporary download links. The
+  connector downloads them only from OpenAI's file hosts.
+
+Behind nginx, `/upload/<token>` must reach the connector from browsers with bodies up to 26 MB
+(`deploy/nginx/vhost_nginx.conf` and the Plesk extension do this). In the community edition the assistant is told
+what it takes and offers attachments from other messages, or a draft the person completes in their mail app.
+
 ## Editions
 
 - **Community** (AGPL-3.0, everything outside `src/imap_mail_mcp/ee/`): every account listed in the access file
   opens its own mailbox, with all tools.
 - **Team** (`src/imap_mail_mcp/ee/`, [commercial license](src/imap_mail_mcp/ee/LICENSE)): an account may open other
   mailboxes, groups of mailboxes or all of them (`"*"`), and connections that open more than their own mailbox wait
-  for an administrator's approval (a signed link by mail, or the `approve` command). It runs when
-  `MAILMCP_LICENSE_KEY` holds a valid key; the key is checked offline and nothing is sent anywhere. Without a key, or
-  after it expires, the community edition runs and the same access file opens only own mailboxes.
+  for an administrator's approval (a signed link by mail, or the `approve` command). Drafts and messages take files
+  from the person's computer or phone, or from the chat in ChatGPT
+  ([Files from the computer or the chat](#files-from-the-computer-or-the-chat)), in local and remote mode. It runs
+  when `MAILMCP_LICENSE_KEY` holds a valid key; the key is checked offline and nothing is sent anywhere. Without a
+  key, or after it expires, the community edition runs and the same access file opens only own mailboxes.
 
 `imap-mail-mcp check` shows which edition runs. Team edition license keys and deployment: [vectorlens.ai/en/contact](https://vectorlens.ai/en/contact/).
 
@@ -170,7 +194,7 @@ Environment variables (on a server: `/etc/imap-mail-mcp/env`, written by `deploy
 |---|---|---|
 | `MAILMCP_MODE` | `local` | `local` (next to the company's Dovecot) or `remote` (any provider, see [Remote mode](#remote-mode-any-imapsmtp-provider)) |
 | `MAILMCP_PUBLIC_URL` | required | Public base URL, e.g. `https://mcp.example.com`; the MCP endpoint is `/mcp` |
-| `MAILMCP_SECRET_KEY` | required | At least 32 characters; encrypts stored mailbox passwords and signs links |
+| `MAILMCP_SECRET_KEY` | required | At least 32 characters; encrypts stored mailbox passwords and uploaded files, and signs links |
 | `MAILMCP_DOMAIN` | required (local) | Mail domain whose mailboxes the connector opens, e.g. `example.com`; `*` for every mail domain on the server (needs `MAILMCP_MAILBOX_DB`) |
 | `MAILMCP_MASTER_PASSWORD` | required (local) | Password of the Dovecot master user |
 | `MAILMCP_MASTER_USER` | `imap-mail-mcp` | Local: Dovecot master user name (login form `mailbox*master`) |
@@ -184,7 +208,7 @@ Environment variables (on a server: `/etc/imap-mail-mcp/env`, written by `deploy
 | `MAILMCP_MAILBOX_DB` | `/var/lib/plesk/mail/userdb/userdb.db` | Local: Plesk's mailbox list (read-only); empty disables it |
 | `MAILMCP_STATE_DIR` | `/var/lib/imap-mail-mcp` | Service state (SQLite) |
 | `MAILMCP_FEEDBACK_TO` | none | Local: address that receives `mail_send_feedback` reports (they are stored in both modes) |
-| `MAILMCP_LICENSE_KEY` | none | Local: team edition license key; without it the community edition runs |
+| `MAILMCP_LICENSE_KEY` | none | Team edition license key (local: other mailboxes, approvals, file uploads; remote: file uploads); without it the community edition runs |
 | `MAILMCP_APPROVER` | `MAILMCP_FEEDBACK_TO` | Local: address that receives approval requests for new connections |
 | `MAILMCP_REQUIRE_APPROVAL` | `1` | Local: `0` turns off approval of new connections |
 | `MAILMCP_REDIRECT_HOSTS` | `claude.ai,claude.com,chatgpt.com` | Hosts allowed in OAuth client redirect URIs and client metadata documents (loopback is always allowed) |

@@ -1,4 +1,5 @@
-"""Team edition of IMAP Mail MCP: other mailboxes than one's own, groups and "*", with an administrator's approval.
+"""Team edition of IMAP Mail MCP: other mailboxes than one's own, groups and "*", with an administrator's approval;
+files from the person's computer or the chat attached to messages.
 
 Everything in this folder is under the IMAP Mail MCP Commercial License (LICENSE here), not the AGPL: using it with
 real mailboxes needs a license key from VECTORLENS.
@@ -14,6 +15,8 @@ from imap_mail_mcp.edition import COMMUNITY, Edition
 from imap_mail_mcp.ee.access import parse as parse_team
 from imap_mail_mcp.ee.approval import Approvals
 from imap_mail_mcp.ee.license import PUBLIC_KEYS, License, LicenseError, verify
+from imap_mail_mcp.ee.uploads import Uploads
+from imap_mail_mcp.files import FileUploads, UploadDeps
 
 log = logging.getLogger(__name__)
 
@@ -51,10 +54,14 @@ def team_edition(key: str, public_keys: Iterable[bytes] = PUBLIC_KEYS) -> Editio
             return parse_team(text, default_domain, existing)
         return parse_own(text, default_domain, existing)
 
+    def uploads(deps: UploadDeps) -> FileUploads:
+        return Uploads(deps, license.valid_at)
+
     return Edition(
         name="team",
         parse_access=parse_access,
         approvals=Approvals,
         summary=_summary(license, now),
         valid_until=license.valid_until,
+        uploads=uploads,
     )
