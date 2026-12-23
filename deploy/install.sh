@@ -1,7 +1,7 @@
 #!/bin/bash
 # Server (root): installs the connector or updates it to one image version from GHCR. Idempotent.
-#   first install:  ssh <server> 'sudo TAG=0.1.0 SITE=mcp.example.com DOMAIN=example.com ADMIN_EMAIL=admin@example.com bash -s' < deploy/install.sh
-#   update:         ssh <server> 'sudo TAG=0.1.0 bash -s' < deploy/install.sh
+#   first install:  ssh <server> 'sudo TAG=1.0.0 SITE=mcp.example.com DOMAIN=example.com ADMIN_EMAIL=admin@example.com bash -s' < deploy/install.sh
+#   update:         ssh <server> 'sudo TAG=1.0.0 bash -s' < deploy/install.sh
 # SITE is the connector's public host name, DOMAIN the mail domain whose mailboxes it opens, ADMIN_EMAIL (optional)
 # receives reports from mail_send_feedback and approval requests for new connections. They are needed only on the
 # first install, which writes them to the env file; later runs keep that file.
@@ -13,7 +13,7 @@
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-TAG=${TAG:?give a version, e.g. TAG=0.1.0 (a release) or TAG=main (the latest commit on main)}
+TAG=${TAG:?give a version, e.g. TAG=1.0.0 (a release) or TAG=main (the latest commit on main)}
 REPO=ghcr.io/vectorlens/imap-mail-mcp
 AUTH=/etc/containers/auth-imap-mail-mcp.json
 CONF=/etc/imap-mail-mcp

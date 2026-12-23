@@ -1,6 +1,6 @@
 [project]
 name = "imap-mail-mcp"
-version = "0.1.0"
+version = "1.0.0"
 description = "MCP connector for IMAP/SMTP mail: mailboxes in Claude and ChatGPT"
 readme = "README.md"
 authors = [
