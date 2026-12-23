@@ -2,7 +2,7 @@
 # Server (root), read-only: the state of mail, web and the connector, to compare before and after every change.
 #   ssh <server> 'sudo bash -s' < deploy/health.sh
 # Append it to a change script to see the state right after the change:
-#   cat deploy/install.sh deploy/health.sh | ssh <server> 'sudo TAG=0.1.0 bash -s'
+#   cat deploy/install.sh deploy/health.sh | ssh <server> 'sudo TAG=1.0.0 bash -s'
 # Reads no mail; IMAP sessions are only counted.
 set +e +u
 echo; echo "===== SERVER STATE $(date '+%H:%M:%S')"
