@@ -33,7 +33,7 @@ jobs:
           conf=/etc/docker/daemon.json
           { [ -s "$conf" ] && cat "$conf" || echo '{}'; } | jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' > /tmp/daemon.json
           sudo mv /tmp/daemon.json "$conf" && sudo systemctl restart docker && docker info --format '{{.RegistryConfig.Mirrors}}'
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.12"
       - run: uv sync --frozen
